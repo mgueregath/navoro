@@ -10,7 +10,6 @@ import (
 	mysql "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"ssh-gui/backend/models"
 )
 
 // pgGetPool returns (creating if needed) a *pgxpool.Pool for the given database.
@@ -72,14 +71,14 @@ func (conn *DbConn) myGetDB(database string) (*sql.DB, error) {
 }
 
 // pgExecResult runs sql on a pgxpool and returns a QueryResult.
-func pgExecResult(pool *pgxpool.Pool, query string) models.QueryResult {
+func pgExecResult(pool *pgxpool.Pool, query string) QueryResult {
 	rows, err := pool.Query(context.Background(), query)
 	if err != nil {
-		return models.QueryResult{Error: err.Error()}
+		return QueryResult{Error: err.Error()}
 	}
 	defer rows.Close()
 
-	var res models.QueryResult
+	var res QueryResult
 	for _, fd := range rows.FieldDescriptions() {
 		res.Columns = append(res.Columns, fd.Name)
 	}
@@ -106,32 +105,32 @@ func pgExecResult(pool *pgxpool.Pool, query string) models.QueryResult {
 		res.Rows = append(res.Rows, row)
 	}
 	if err := rows.Err(); err != nil {
-		return models.QueryResult{Error: err.Error()}
+		return QueryResult{Error: err.Error()}
 	}
 	res.RowCount = len(res.Rows)
 	return res
 }
 
 // myExecResult runs sql on a *sql.DB and returns a QueryResult.
-func myExecResult(db *sql.DB, query string) models.QueryResult {
+func myExecResult(db *sql.DB, query string) QueryResult {
 	ctx := context.Background()
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		// Non-SELECT DML/DDL: fall back to Exec
 		result, execErr := db.ExecContext(ctx, query)
 		if execErr != nil {
-			return models.QueryResult{Error: execErr.Error()}
+			return QueryResult{Error: execErr.Error()}
 		}
 		affected, _ := result.RowsAffected()
-		return models.QueryResult{RowCount: int(affected)}
+		return QueryResult{RowCount: int(affected)}
 	}
 	defer rows.Close()
 
 	cols, err := rows.Columns()
 	if err != nil {
-		return models.QueryResult{Error: err.Error()}
+		return QueryResult{Error: err.Error()}
 	}
-	var res models.QueryResult
+	var res QueryResult
 	res.Columns = cols
 
 	raw := make([]sql.RawBytes, len(cols))
@@ -154,25 +153,25 @@ func myExecResult(db *sql.DB, query string) models.QueryResult {
 		res.Rows = append(res.Rows, row)
 	}
 	if err := rows.Err(); err != nil {
-		return models.QueryResult{Error: err.Error()}
+		return QueryResult{Error: err.Error()}
 	}
 	res.RowCount = len(res.Rows)
 	return res
 }
 
 // execQuery dispatches a SQL query to the right driver connection.
-func (conn *DbConn) execQuery(database, query string) models.QueryResult {
+func (conn *DbConn) execQuery(database, query string) QueryResult {
 	switch conn.DbType {
 	case "postgresql":
 		pool, err := conn.pgGetPool(database)
 		if err != nil {
-			return models.QueryResult{Error: err.Error()}
+			return QueryResult{Error: err.Error()}
 		}
 		return pgExecResult(pool, query)
 	case "mysql":
 		db, err := conn.myGetDB(database)
 		if err != nil {
-			return models.QueryResult{Error: err.Error()}
+			return QueryResult{Error: err.Error()}
 		}
 		return myExecResult(db, query)
 	case "sqlite":
@@ -184,7 +183,7 @@ func (conn *DbConn) execQuery(database, query string) models.QueryResult {
 		}
 		return result
 	}
-	return models.QueryResult{Error: "unsupported database type"}
+	return QueryResult{Error: "unsupported database type"}
 }
 
 // firstColumn runs a single-column query and returns the values.

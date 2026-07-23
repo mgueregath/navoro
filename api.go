@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"ssh-gui/backend/models"
 )
 
 // ListDatabases returns available databases over the SSH-tunneled connection.
@@ -86,7 +85,7 @@ func (m *Manager) ListTables(connID, database, schema string) ([]string, error) 
 }
 
 // GetColumns returns column metadata using parameterized queries.
-func (m *Manager) GetColumns(connID, database, schema, table string) ([]models.QueryColumn, error) {
+func (m *Manager) GetColumns(connID, database, schema, table string) ([]QueryColumn, error) {
 	conn := m.get(connID)
 	if conn == nil {
 		return nil, fmt.Errorf("connection not found")
@@ -121,9 +120,9 @@ func (m *Manager) GetColumns(connID, database, schema, table string) ([]models.Q
 			return nil, err
 		}
 		defer rows.Close()
-		var cols []models.QueryColumn
+		var cols []QueryColumn
 		for rows.Next() {
-			var c models.QueryColumn
+			var c QueryColumn
 			rows.Scan(&c.Name, &c.DataType, &c.Nullable, &c.Default, &c.Key)
 			cols = append(cols, c)
 		}
@@ -146,9 +145,9 @@ func (m *Manager) GetColumns(connID, database, schema, table string) ([]models.Q
 			return nil, err
 		}
 		defer rows.Close()
-		var cols []models.QueryColumn
+		var cols []QueryColumn
 		for rows.Next() {
-			var c models.QueryColumn
+			var c QueryColumn
 			var nullableStr string
 			rows.Scan(&c.Name, &c.DataType, &nullableStr, &c.Default, &c.Key)
 			c.Nullable = nullableStr == "1"
@@ -161,9 +160,9 @@ func (m *Manager) GetColumns(connID, database, schema, table string) ([]models.Q
 			return nil, err
 		}
 		defer rows.Close()
-		var cols []models.QueryColumn
+		var cols []QueryColumn
 		for rows.Next() {
-			var c models.QueryColumn
+			var c QueryColumn
 			if err := rows.Scan(&c.Name, &c.DataType, &c.Nullable, &c.Default, &c.Key); err != nil {
 				return nil, err
 			}
@@ -175,10 +174,10 @@ func (m *Manager) GetColumns(connID, database, schema, table string) ([]models.Q
 }
 
 // Query executes arbitrary SQL and returns the result.
-func (m *Manager) Query(connID, database, query string) (models.QueryResult, error) {
+func (m *Manager) Query(connID, database, query string) (QueryResult, error) {
 	conn := m.get(connID)
 	if conn == nil {
-		return models.QueryResult{Error: "connection not found"}, nil
+		return QueryResult{Error: "connection not found"}, nil
 	}
 	return conn.execQuery(database, query), nil
 }

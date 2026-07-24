@@ -2,7 +2,6 @@ package dbexplorer
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"io"
 	"net"
@@ -10,37 +9,116 @@ import (
 	"strings"
 	"sync"
 
-	mysql "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
-	_ "modernc.org/sqlite"
 )
 
-// DbConn holds an active SSH-tunneled database connection.
+// DbConn holds an active database connection. It's engine-agnostic (all
+// query logic lives behind driver, see driver.go) aside from a couple of
+// SQLite-remote-file bookkeeping fields, which are a transport concern
+// (SFTP sync) unrelated to SQL access and deliberately kept out of Driver.
 type DbConn struct {
 	ID        string
 	SessionID string
-	DbType    string // "postgresql" | "mysql"
-	Host      string // empty means tunneled-mode default (the SSH server's own localhost)
-	Port      int
-	User      string
-	Password  string
-	sshClient *ssh.Client // nil for direct (non-tunneled) connections
-	// PostgreSQL: one *pgxpool.Pool per database (safe for concurrent access)
-	pgPools map[string]*pgxpool.Pool
-	pgMu    sync.Mutex
-	// MySQL: one *sql.DB per database name
-	myDBs            map[string]*sql.DB
-	myMu             sync.Mutex
-	sqliteDB         *sql.DB
+	DbType    string
+	driver    Driver
+
 	sqliteLocalPath  string
-	sqliteRemotePath string
-	sftpClient       *sftp.Client
+	sqliteRemotePath string      // empty for local (non-SFTP) SQLite files
+	sftpClient       *sftp.Client // nil for local SQLite files
 }
 
-// ConnectSQLite downloads a remote SQLite database to a private temporary file.
+// syncSQLite writes the local scratch copy back to the remote file over
+// SFTP. No-op for local (non-remote) SQLite connections.
+func (conn *DbConn) syncSQLite() error {
+	if conn.sftpClient == nil {
+		return nil
+	}
+	local, err := os.Open(conn.sqliteLocalPath)
+	if err != nil {
+		return err
+	}
+	defer local.Close()
+	remote, err := conn.sftpClient.OpenFile(conn.sqliteRemotePath, os.O_WRONLY|os.O_TRUNC)
+	if err != nil {
+		return err
+	}
+	defer remote.Close()
+	_, err = io.Copy(remote, local)
+	return err
+}
+
+// NormalizeDbType maps a free-form database type string to a registered
+// driver name (see RegisterDriver in driver.go).
+func NormalizeDbType(t string) string {
+	l := strings.ToLower(t)
+	if strings.Contains(l, "postgres") || strings.Contains(l, "timescale") {
+		return "postgresql"
+	}
+	if strings.Contains(l, "mysql") || strings.Contains(l, "mariadb") {
+		return "mysql"
+	}
+	return l
+}
+
+// Manager tracks active database connections across all engines.
+type Manager struct {
+	mu    sync.Mutex
+	conns map[string]*DbConn
+}
+
+// NewManager creates an empty connection manager.
+func NewManager() *Manager {
+	return &Manager{conns: make(map[string]*DbConn)}
+}
+
+func (m *Manager) get(id string) *DbConn {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.conns[id]
+}
+
+func (m *Manager) register(conn *DbConn) {
+	m.mu.Lock()
+	m.conns[conn.ID] = conn
+	m.mu.Unlock()
+}
+
+// connect looks up the registered driver for dbType and opens a connection
+// with it — this is the only place that touches the driver registry, so
+// adding a new engine never requires touching this function.
+func (m *Manager) connect(sessionID, dbType string, params ConnParams) (string, error) {
+	normalized := NormalizeDbType(dbType)
+	factory, err := lookupDriver(normalized)
+	if err != nil {
+		return "", err
+	}
+	id := uuid.New().String()
+	driver, err := factory(context.Background(), id, params)
+	if err != nil {
+		return "", err
+	}
+	m.register(&DbConn{ID: id, SessionID: sessionID, DbType: normalized, driver: driver})
+	return id, nil
+}
+
+// Connect opens an SSH-tunneled database connection using native Go drivers.
+func (m *Manager) Connect(client *ssh.Client, sessionID, dbType string, port int, user, password string) (string, error) {
+	return m.connect(sessionID, dbType, ConnParams{
+		Port: port, User: user, Password: password,
+		Dial: func(network, addr string) (net.Conn, error) { return client.Dial(network, addr) },
+	})
+}
+
+// ConnectDirect opens a connection straight to host:port, with no SSH
+// tunnel involved — for navoro standalone's "no SSH" connections.
+func (m *Manager) ConnectDirect(sessionID, dbType, host string, port int, user, password string) (string, error) {
+	return m.connect(sessionID, dbType, ConnParams{Host: host, Port: port, User: user, Password: password})
+}
+
+// ConnectSQLite downloads a remote SQLite database to a private temporary
+// file over SFTP and opens it.
 func (m *Manager) ConnectSQLite(client *sftp.Client, sessionID, remotePath string) (string, error) {
 	if remotePath == "" {
 		return "", fmt.Errorf("SQLite path is required")
@@ -64,159 +142,17 @@ func (m *Manager) ConnectSQLite(client *sftp.Client, sessionID, remotePath strin
 		os.Remove(localPath)
 		return "", err
 	}
-	db, err := sql.Open("sqlite", localPath)
+	driver, err := openSQLite(localPath)
 	if err != nil {
 		os.Remove(localPath)
 		return "", err
 	}
-	if err = db.Ping(); err != nil {
-		db.Close()
-		os.Remove(localPath)
-		return "", err
-	}
-	_, _ = db.Exec("PRAGMA journal_mode=DELETE")
 	id := uuid.New().String()
-	conn := &DbConn{ID: id, SessionID: sessionID, DbType: "sqlite", sqliteDB: db, sqliteLocalPath: localPath, sqliteRemotePath: remotePath, sftpClient: client}
-	m.mu.Lock()
-	m.conns[id] = conn
-	m.mu.Unlock()
-	return id, nil
-}
-
-func (conn *DbConn) syncSQLite() error {
-	if conn.sqliteDB == nil {
-		return nil
-	}
-	if _, err := conn.sqliteDB.Exec("PRAGMA wal_checkpoint(FULL)"); err != nil { /* DELETE mode may not support this */
-	}
-	local, err := os.Open(conn.sqliteLocalPath)
-	if err != nil {
-		return err
-	}
-	defer local.Close()
-	remote, err := conn.sftpClient.OpenFile(conn.sqliteRemotePath, os.O_WRONLY|os.O_TRUNC)
-	if err != nil {
-		return err
-	}
-	defer remote.Close()
-	_, err = io.Copy(remote, local)
-	return err
-}
-
-// mysqlSSHClients maps DbConn.ID -> *ssh.Client for the custom condui-ssh dialer.
-var mysqlSSHClients sync.Map
-
-func init() {
-	mysql.RegisterDialContext("condui-ssh", func(ctx context.Context, addr string) (net.Conn, error) {
-		// addr is "<connID>@<host:port>"
-		at := strings.LastIndex(addr, "@")
-		if at < 0 {
-			return nil, fmt.Errorf("invalid condui-ssh addr: %s", addr)
-		}
-		connID, realAddr := addr[:at], addr[at+1:]
-		v, ok := mysqlSSHClients.Load(connID)
-		if !ok {
-			return nil, fmt.Errorf("no SSH client registered for conn %s", connID)
-		}
-		return v.(*ssh.Client).Dial("tcp", realAddr)
+	m.register(&DbConn{
+		ID: id, SessionID: sessionID, DbType: "sqlite", driver: driver,
+		sqliteLocalPath: localPath, sqliteRemotePath: remotePath, sftpClient: client,
 	})
-}
-
-// NormalizeDbType maps a free-form database type string to "postgresql" or "mysql".
-func NormalizeDbType(t string) string {
-	l := strings.ToLower(t)
-	if strings.Contains(l, "postgres") || strings.Contains(l, "timescale") {
-		return "postgresql"
-	}
-	if strings.Contains(l, "mysql") || strings.Contains(l, "mariadb") {
-		return "mysql"
-	}
-	return l
-}
-
-// Manager tracks active SSH-tunneled database connections.
-type Manager struct {
-	mu    sync.Mutex
-	conns map[string]*DbConn
-}
-
-// NewManager creates an empty connection manager.
-func NewManager() *Manager {
-	return &Manager{conns: make(map[string]*DbConn)}
-}
-
-func (m *Manager) get(id string) *DbConn {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.conns[id]
-}
-
-// Connect opens an SSH-tunneled database connection using native Go drivers.
-func (m *Manager) Connect(client *ssh.Client, sessionID, dbType string, port int, user, password string) (string, error) {
-	conn := &DbConn{
-		ID:        uuid.New().String(),
-		SessionID: sessionID,
-		DbType:    NormalizeDbType(dbType),
-		Port:      port,
-		User:      user,
-		Password:  password,
-		sshClient: client,
-	}
-	return m.openDB(conn)
-}
-
-// ConnectDirect opens a Postgres/MySQL connection straight to host:port, with
-// no SSH tunnel involved — for navoro standalone's "no SSH" connections.
-func (m *Manager) ConnectDirect(sessionID, dbType, host string, port int, user, password string) (string, error) {
-	conn := &DbConn{
-		ID:        uuid.New().String(),
-		SessionID: sessionID,
-		DbType:    NormalizeDbType(dbType),
-		Host:      host,
-		Port:      port,
-		User:      user,
-		Password:  password,
-	}
-	return m.openDB(conn)
-}
-
-// openDB pings the target database (Postgres/MySQL) using whatever conn
-// already has configured (sshClient nil or not) and registers it on success.
-func (m *Manager) openDB(conn *DbConn) (string, error) {
-	switch conn.DbType {
-	case "postgresql":
-		conn.pgPools = make(map[string]*pgxpool.Pool)
-		pool, err := conn.pgGetPool("postgres")
-		if err != nil {
-			return "", err
-		}
-		if err := pool.Ping(context.Background()); err != nil {
-			return "", err
-		}
-
-	case "mysql":
-		conn.myDBs = make(map[string]*sql.DB)
-		if conn.sshClient != nil {
-			mysqlSSHClients.Store(conn.ID, conn.sshClient)
-		}
-		db, err := conn.myGetDB("")
-		if err != nil {
-			mysqlSSHClients.Delete(conn.ID)
-			return "", err
-		}
-		if err := db.PingContext(context.Background()); err != nil {
-			mysqlSSHClients.Delete(conn.ID)
-			return "", err
-		}
-
-	default:
-		return "", fmt.Errorf("tipo de base de datos no soportado: %s", conn.DbType)
-	}
-
-	m.mu.Lock()
-	m.conns[conn.ID] = conn
-	m.mu.Unlock()
-	return conn.ID, nil
+	return id, nil
 }
 
 // ConnectLocalSQLite opens a local SQLite file directly (no SFTP), for
@@ -225,23 +161,16 @@ func (m *Manager) ConnectLocalSQLite(sessionID, path string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("SQLite path is required")
 	}
-	db, err := sql.Open("sqlite", path)
+	driver, err := openSQLite(path)
 	if err != nil {
 		return "", err
 	}
-	if err := db.Ping(); err != nil {
-		db.Close()
-		return "", err
-	}
 	id := uuid.New().String()
-	conn := &DbConn{ID: id, SessionID: sessionID, DbType: "sqlite", sqliteDB: db, sqliteLocalPath: path}
-	m.mu.Lock()
-	m.conns[id] = conn
-	m.mu.Unlock()
+	m.register(&DbConn{ID: id, SessionID: sessionID, DbType: "sqlite", driver: driver, sqliteLocalPath: path})
 	return id, nil
 }
 
-// Disconnect closes all driver connections and cleans up resources.
+// Disconnect closes the driver and cleans up any transport resources.
 func (m *Manager) Disconnect(connID string) {
 	m.mu.Lock()
 	conn := m.conns[connID]
@@ -250,27 +179,12 @@ func (m *Manager) Disconnect(connID string) {
 	if conn == nil {
 		return
 	}
-	conn.pgMu.Lock()
-	for _, p := range conn.pgPools {
-		p.Close()
+	conn.driver.Close()
+	if conn.DbType == "sqlite" && conn.sftpClient != nil {
+		// Remote file: sync the local scratch copy back, then discard it.
+		_ = conn.syncSQLite()
+		_ = os.Remove(conn.sqliteLocalPath)
 	}
-	conn.pgMu.Unlock()
-	conn.myMu.Lock()
-	for _, db := range conn.myDBs {
-		db.Close()
-	}
-	conn.myMu.Unlock()
-	if conn.DbType == "mysql" {
-		mysqlSSHClients.Delete(connID)
-	}
-	if conn.DbType == "sqlite" {
-		conn.sqliteDB.Close()
-		if conn.sftpClient != nil {
-			// Remote file: sync the local scratch copy back, then discard it.
-			_ = conn.syncSQLite()
-			_ = os.Remove(conn.sqliteLocalPath)
-		}
-		// Local file (ConnectLocalSQLite): sqliteLocalPath is the user's own
-		// file, never delete it.
-	}
+	// Local SQLite file (ConnectLocalSQLite): sqliteLocalPath is the user's
+	// own file, never delete it.
 }

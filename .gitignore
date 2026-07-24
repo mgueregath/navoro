@@ -1,6 +1,6 @@
 .task
 bin
-frontend
+/frontend
 core/frontend/dist
 core/frontend/node_modules
 core/frontend/bindings

@@ -5,6 +5,7 @@ import (
 
 	"github.com/pkg/sftp"
 
+	core "github.com/mgueregath/navoro/core"
 	"github.com/mgueregath/navoro/sshtunnel"
 	"github.com/mgueregath/navoro/vault"
 )
@@ -54,11 +55,16 @@ func (a *App) OpenConnection(id string) (string, error) {
 		}
 	}
 
+	isKV := core.IsKVEngine(core.NormalizeDbType(conn.DBType))
+
 	if conn.SSHTunnel == nil {
 		if conn.DBType == "sqlite" {
 			return a.manager.ConnectLocalSQLite(id, conn.Path)
 		}
-		return a.manager.ConnectDirect(id, conn.DBType, conn.Host, conn.Port, conn.Username, password)
+		if isKV {
+			return a.manager.ConnectKVDirect(id, conn.DBType, conn.Host, conn.Port, conn.Username, password)
+		}
+		return a.manager.ConnectDirect(id, conn.DBType, conn.Host, conn.Port, conn.Username, password, conn.Path)
 	}
 
 	tunnelPassword := ""
@@ -88,7 +94,10 @@ func (a *App) OpenConnection(id string) (string, error) {
 		}
 		return a.manager.ConnectSQLite(sftpClient, id, conn.Path)
 	}
-	return a.manager.Connect(client, id, conn.DBType, conn.Port, conn.Username, password)
+	if isKV {
+		return a.manager.ConnectKV(client, id, conn.DBType, conn.Port, conn.Username, password)
+	}
+	return a.manager.Connect(client, id, conn.DBType, conn.Port, conn.Username, password, conn.Path)
 }
 
 // TestConnection opens and immediately closes a connection, surfacing any

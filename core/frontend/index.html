@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <title>navoro</title>
+</head>
+<body>
+<div id="root"></div>
+<!--
+  Replaced server-side for the embedded (condui) mode via
+  core.RenderIndexHTML — see core/html.go. Left as {} for the standalone
+  build, where the app has no external session/dbType/path to inject.
+-->
+<script id="navoro-config" type="application/json">{}</script>
+<script src="./src/main.jsx" type="module"></script>
+</body>
+</html>

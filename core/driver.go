@@ -19,6 +19,11 @@ type ConnParams struct {
 	Port     int
 	User     string
 	Password string
+	// Database is only required by engines with a single fixed
+	// database/service per connection instead of a browsable list (Oracle:
+	// service name: Firebird: database file path). Ignored by engines that
+	// list databases dynamically (Postgres/MySQL/SQL Server/ClickHouse).
+	Database string
 	Dial     DialFunc // nil = direct net.Dial
 }
 

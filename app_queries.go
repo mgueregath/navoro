@@ -41,3 +41,29 @@ func (a *App) DbGetIndexes(connID, database, schema, table string) ([]core.Index
 func (a *App) DbGetForeignKeys(connID, database, schema, table string) ([]core.ForeignKey, error) {
 	return a.manager.GetForeignKeys(connID, database, schema, table)
 }
+
+// KVListDatabases returns the key-value engine's databases (Redis: numbered
+// DBs that have keys).
+func (a *App) KVListDatabases(connID string) ([]string, error) {
+	return a.manager.KVListDatabases(connID)
+}
+
+// KVListKeys returns keys matching pattern ("" = "*") in a database.
+func (a *App) KVListKeys(connID, database, pattern string) ([]string, error) {
+	return a.manager.KVListKeys(connID, database, pattern)
+}
+
+// KVGetValue returns a single key's type/TTL/value.
+func (a *App) KVGetValue(connID, database, key string) (core.KVValue, error) {
+	return a.manager.KVGetValue(connID, database, key)
+}
+
+// KVSetValue sets a string key's value.
+func (a *App) KVSetValue(connID, database, key, value string) error {
+	return a.manager.KVSetValue(connID, database, key, value)
+}
+
+// KVDeleteKey deletes a key.
+func (a *App) KVDeleteKey(connID, database, key string) error {
+	return a.manager.KVDeleteKey(connID, database, key)
+}

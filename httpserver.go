@@ -212,6 +212,59 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 		jsonOK(w, result)
 	})
 
+	// ── Key-value engines (Redis) ───────────────────────────────────────
+	mux.HandleFunc("/kv-api/databases", func(w http.ResponseWriter, r *http.Request) {
+		dbs, err := a.KVListDatabases(r.URL.Query().Get("connId"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, dbs)
+	})
+	mux.HandleFunc("/kv-api/keys", func(w http.ResponseWriter, r *http.Request) {
+		keys, err := a.KVListKeys(r.URL.Query().Get("connId"), r.URL.Query().Get("db"), r.URL.Query().Get("pattern"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, keys)
+	})
+	mux.HandleFunc("/kv-api/value", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			v, err := a.KVGetValue(r.URL.Query().Get("connId"), r.URL.Query().Get("db"), r.URL.Query().Get("key"))
+			if err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			jsonOK(w, v)
+		case http.MethodPost:
+			var req struct{ ConnID, DB, Key, Value string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			if err := a.KVSetValue(req.ConnID, req.DB, req.Key, req.Value); err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			jsonOK(w, map[string]bool{"ok": true})
+		case http.MethodDelete:
+			var req struct{ ConnID, DB, Key string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			if err := a.KVDeleteKey(req.ConnID, req.DB, req.Key); err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			jsonOK(w, map[string]bool{"ok": true})
+		default:
+			jsonErr(w, fmt.Errorf("method not allowed"), 405)
+		}
+	})
+
 	return mux, nil
 }
 

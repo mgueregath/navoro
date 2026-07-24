@@ -53,24 +53,65 @@ func (conn *DbConn) syncSQLite() error {
 // driver name (see RegisterDriver in driver.go).
 func NormalizeDbType(t string) string {
 	l := strings.ToLower(t)
-	if strings.Contains(l, "postgres") || strings.Contains(l, "timescale") {
+	// CockroachDB speaks the Postgres wire protocol — no driver of its own,
+	// it just rides the postgresql one.
+	if strings.Contains(l, "postgres") || strings.Contains(l, "timescale") || strings.Contains(l, "cockroach") || strings.Contains(l, "questdb") {
 		return "postgresql"
 	}
 	if strings.Contains(l, "mysql") || strings.Contains(l, "mariadb") {
 		return "mysql"
 	}
+	if strings.Contains(l, "sqlserver") || strings.Contains(l, "mssql") || strings.Contains(l, "azuresql") {
+		return "sqlserver"
+	}
+	if strings.Contains(l, "oracle") {
+		return "oracle"
+	}
+	if strings.Contains(l, "clickhouse") {
+		return "clickhouse"
+	}
+	if strings.Contains(l, "snowflake") {
+		return "snowflake"
+	}
+	if strings.Contains(l, "firebird") {
+		return "firebird"
+	}
+	if strings.Contains(l, "redis") {
+		return "redis"
+	}
+	if strings.Contains(l, "cassandra") {
+		return "cassandra"
+	}
+	if strings.Contains(l, "influxdb2") || strings.Contains(l, "influx2") {
+		return "influxdb2"
+	}
+	if strings.Contains(l, "influxdb3") || strings.Contains(l, "influx3") || strings.Contains(l, "influxdb") || strings.Contains(l, "influx") {
+		return "influxdb3"
+	}
+	if strings.Contains(l, "neo4j") {
+		return "neo4j"
+	}
+	if strings.Contains(l, "elastic") {
+		return "elasticsearch"
+	}
+	if strings.Contains(l, "mongo") {
+		return "mongodb"
+	}
 	return l
 }
 
-// Manager tracks active database connections across all engines.
+// Manager tracks active database connections across all engines — both
+// relational (conns, driven by Driver) and key-value (kvConns, driven by
+// KVDriver; see kvdriver.go/kvapi.go).
 type Manager struct {
-	mu    sync.Mutex
-	conns map[string]*DbConn
+	mu      sync.Mutex
+	conns   map[string]*DbConn
+	kvConns map[string]*KVConn
 }
 
 // NewManager creates an empty connection manager.
 func NewManager() *Manager {
-	return &Manager{conns: make(map[string]*DbConn)}
+	return &Manager{conns: make(map[string]*DbConn), kvConns: make(map[string]*KVConn)}
 }
 
 func (m *Manager) get(id string) *DbConn {
@@ -104,17 +145,22 @@ func (m *Manager) connect(sessionID, dbType string, params ConnParams) (string, 
 }
 
 // Connect opens an SSH-tunneled database connection using native Go drivers.
-func (m *Manager) Connect(client *ssh.Client, sessionID, dbType string, port int, user, password string) (string, error) {
+// database is only meaningful for engines with a single fixed
+// database/service per connection (Oracle's service name, Firebird's
+// database path) — see ConnParams.Database; other engines ignore it.
+func (m *Manager) Connect(client *ssh.Client, sessionID, dbType string, port int, user, password, database string) (string, error) {
 	return m.connect(sessionID, dbType, ConnParams{
-		Port: port, User: user, Password: password,
+		Port: port, User: user, Password: password, Database: database,
 		Dial: func(network, addr string) (net.Conn, error) { return client.Dial(network, addr) },
 	})
 }
 
 // ConnectDirect opens a connection straight to host:port, with no SSH
-// tunnel involved — for navoro standalone's "no SSH" connections.
-func (m *Manager) ConnectDirect(sessionID, dbType, host string, port int, user, password string) (string, error) {
-	return m.connect(sessionID, dbType, ConnParams{Host: host, Port: port, User: user, Password: password})
+// tunnel involved — for navoro standalone's "no SSH" connections. database
+// is only meaningful for engines with a single fixed database/service per
+// connection (see ConnParams.Database).
+func (m *Manager) ConnectDirect(sessionID, dbType, host string, port int, user, password, database string) (string, error) {
+	return m.connect(sessionID, dbType, ConnParams{Host: host, Port: port, User: user, Password: password, Database: database})
 }
 
 // ConnectSQLite downloads a remote SQLite database to a private temporary
@@ -175,7 +221,13 @@ func (m *Manager) Disconnect(connID string) {
 	m.mu.Lock()
 	conn := m.conns[connID]
 	delete(m.conns, connID)
+	kvConn := m.kvConns[connID]
+	delete(m.kvConns, connID)
 	m.mu.Unlock()
+
+	if kvConn != nil {
+		kvConn.driver.Close()
+	}
 	if conn == nil {
 		return
 	}

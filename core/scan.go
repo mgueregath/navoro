@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // execSQL runs query against any database/sql.DB (MySQL, SQLite) and formats
@@ -118,4 +119,24 @@ func firstColumn(r QueryResult) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// toString formats an arbitrary driver-returned value (Cassandra/Mongo/ES
+// results all arrive as interface{} rather than database/sql's typed Scan)
+// into the plain string QueryResult expects.
+func toString(v interface{}) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case []byte:
+		return string(t)
+	case time.Time:
+		return t.Format(time.RFC3339)
+	case fmt.Stringer:
+		return t.String()
+	default:
+		return fmt.Sprintf("%v", t)
+	}
 }

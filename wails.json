@@ -1,0 +1,15 @@
+{
+  "name": "navoro",
+  "frontend": {
+    "dir": "core/frontend",
+    "install": "npm install",
+    "build": "npm run build",
+    "dev": "npm run dev",
+    "devServerUrl": "auto"
+  },
+  "outputfilename": "navoro",
+  "author": {
+    "name": "Mirko Gueregat",
+    "email": "mgueregath@gmail.com"
+  }
+}

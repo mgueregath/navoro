@@ -23,10 +23,11 @@ type DbConn struct {
 	ID        string
 	SessionID string
 	DbType    string // "postgresql" | "mysql"
+	Host      string // empty means tunneled-mode default (the SSH server's own localhost)
 	Port      int
 	User      string
 	Password  string
-	sshClient *ssh.Client
+	sshClient *ssh.Client // nil for direct (non-tunneled) connections
 	// PostgreSQL: one *pgxpool.Pool per database (safe for concurrent access)
 	pgPools map[string]*pgxpool.Pool
 	pgMu    sync.Mutex
@@ -152,9 +153,8 @@ func (m *Manager) get(id string) *DbConn {
 
 // Connect opens an SSH-tunneled database connection using native Go drivers.
 func (m *Manager) Connect(client *ssh.Client, sessionID, dbType string, port int, user, password string) (string, error) {
-	id := uuid.New().String()
 	conn := &DbConn{
-		ID:        id,
+		ID:        uuid.New().String(),
 		SessionID: sessionID,
 		DbType:    NormalizeDbType(dbType),
 		Port:      port,
@@ -162,11 +162,30 @@ func (m *Manager) Connect(client *ssh.Client, sessionID, dbType string, port int
 		Password:  password,
 		sshClient: client,
 	}
+	return m.openDB(conn)
+}
 
+// ConnectDirect opens a Postgres/MySQL connection straight to host:port, with
+// no SSH tunnel involved — for navoro standalone's "no SSH" connections.
+func (m *Manager) ConnectDirect(sessionID, dbType, host string, port int, user, password string) (string, error) {
+	conn := &DbConn{
+		ID:        uuid.New().String(),
+		SessionID: sessionID,
+		DbType:    NormalizeDbType(dbType),
+		Host:      host,
+		Port:      port,
+		User:      user,
+		Password:  password,
+	}
+	return m.openDB(conn)
+}
+
+// openDB pings the target database (Postgres/MySQL) using whatever conn
+// already has configured (sshClient nil or not) and registers it on success.
+func (m *Manager) openDB(conn *DbConn) (string, error) {
 	switch conn.DbType {
 	case "postgresql":
 		conn.pgPools = make(map[string]*pgxpool.Pool)
-		// Test connection via pool ping
 		pool, err := conn.pgGetPool("postgres")
 		if err != nil {
 			return "", err
@@ -177,21 +196,45 @@ func (m *Manager) Connect(client *ssh.Client, sessionID, dbType string, port int
 
 	case "mysql":
 		conn.myDBs = make(map[string]*sql.DB)
-		mysqlSSHClients.Store(id, client)
+		if conn.sshClient != nil {
+			mysqlSSHClients.Store(conn.ID, conn.sshClient)
+		}
 		db, err := conn.myGetDB("")
 		if err != nil {
-			mysqlSSHClients.Delete(id)
+			mysqlSSHClients.Delete(conn.ID)
 			return "", err
 		}
 		if err := db.PingContext(context.Background()); err != nil {
-			mysqlSSHClients.Delete(id)
+			mysqlSSHClients.Delete(conn.ID)
 			return "", err
 		}
 
 	default:
-		return "", fmt.Errorf("tipo de base de datos no soportado: %s", dbType)
+		return "", fmt.Errorf("tipo de base de datos no soportado: %s", conn.DbType)
 	}
 
+	m.mu.Lock()
+	m.conns[conn.ID] = conn
+	m.mu.Unlock()
+	return conn.ID, nil
+}
+
+// ConnectLocalSQLite opens a local SQLite file directly (no SFTP), for
+// navoro standalone's "SQLite / Local" connections.
+func (m *Manager) ConnectLocalSQLite(sessionID, path string) (string, error) {
+	if path == "" {
+		return "", fmt.Errorf("SQLite path is required")
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return "", err
+	}
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return "", err
+	}
+	id := uuid.New().String()
+	conn := &DbConn{ID: id, SessionID: sessionID, DbType: "sqlite", sqliteDB: db, sqliteLocalPath: path}
 	m.mu.Lock()
 	m.conns[id] = conn
 	m.mu.Unlock()
@@ -222,7 +265,12 @@ func (m *Manager) Disconnect(connID string) {
 	}
 	if conn.DbType == "sqlite" {
 		conn.sqliteDB.Close()
-		_ = conn.syncSQLite()
-		_ = os.Remove(conn.sqliteLocalPath)
+		if conn.sftpClient != nil {
+			// Remote file: sync the local scratch copy back, then discard it.
+			_ = conn.syncSQLite()
+			_ = os.Remove(conn.sqliteLocalPath)
+		}
+		// Local file (ConnectLocalSQLite): sqliteLocalPath is the user's own
+		// file, never delete it.
 	}
 }

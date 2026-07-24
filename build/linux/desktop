@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=navoro
+Comment=A navoro application
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/navoro %u
+Terminal=false
+Type=Application
+Icon=navoro
+Categories=Utility;
+StartupWMClass=navoro
+
+ 

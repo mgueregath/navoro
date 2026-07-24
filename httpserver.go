@@ -1,0 +1,233 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+
+	core "github.com/mgueregath/navoro/core"
+	"github.com/mgueregath/navoro/vault"
+)
+
+func jsonOK(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func jsonErr(w http.ResponseWriter, err error, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+// buildMux assembles navoro's local API + UI mux: it's used two ways —
+// as the Wails window's native Assets.Handler in production (main.go), and
+// bound to a real TCP port (servePort, below) so the Vite dev server's proxy
+// (core/frontend/vite.config.js) can reach the API while `wails3 dev` points
+// the window straight at Vite for hot reload.
+func (a *App) buildMux() (*http.ServeMux, error) {
+	assets, err := core.AssetsFS()
+	if err != nil {
+		return nil, err
+	}
+	fileServer := http.FileServer(http.FS(assets))
+
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+		html, err := core.RenderIndexHTML("", "", "", "", "")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(html)
+	})
+
+	// ── Vault ──────────────────────────────────────────────────────────
+	mux.HandleFunc("/vault-api/status", func(w http.ResponseWriter, r *http.Request) {
+		jsonOK(w, map[string]bool{"setup": a.IsVaultSetup(), "locked": a.IsVaultLocked()})
+	})
+	mux.HandleFunc("/vault-api/setup", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Password string `json:"password"` }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.SetupMasterPassword(req.Password); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/vault-api/unlock", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Password string `json:"password"` }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.UnlockVault(req.Password); err != nil {
+			jsonErr(w, err, 401)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/vault-api/lock", func(w http.ResponseWriter, r *http.Request) {
+		a.LockVault()
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+
+	// ── Connections ────────────────────────────────────────────────────
+	mux.HandleFunc("/connections-api/list", func(w http.ResponseWriter, r *http.Request) {
+		conns, err := a.ListConnections()
+		if err != nil {
+			jsonErr(w, err, 500)
+			return
+		}
+		jsonOK(w, conns)
+	})
+	mux.HandleFunc("/connections-api/create", func(w http.ResponseWriter, r *http.Request) {
+		var conn vault.DBConnection
+		if err := json.NewDecoder(r.Body).Decode(&conn); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		saved, err := a.CreateConnection(conn)
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, saved)
+	})
+	mux.HandleFunc("/connections-api/update", func(w http.ResponseWriter, r *http.Request) {
+		var conn vault.DBConnection
+		if err := json.NewDecoder(r.Body).Decode(&conn); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		saved, err := a.UpdateConnection(conn)
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, saved)
+	})
+	mux.HandleFunc("/connections-api/delete", func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if err := a.DeleteConnection(id); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/connections-api/test", func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if err := a.TestConnection(id); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/connections-api/open", func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		connID, err := a.OpenConnection(id)
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]string{"connId": connID})
+	})
+
+	// ── DB queries (same shape as condui/ssh-gui's db_handlers.go) ──────
+	mux.HandleFunc("/db-api/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID string `json:"connId"` }
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		a.DbDisconnect(req.ConnID)
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/db-api/databases", func(w http.ResponseWriter, r *http.Request) {
+		dbs, err := a.DbListDatabases(r.URL.Query().Get("connId"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, dbs)
+	})
+	mux.HandleFunc("/db-api/schemas", func(w http.ResponseWriter, r *http.Request) {
+		schemas, err := a.DbListSchemas(r.URL.Query().Get("connId"), r.URL.Query().Get("db"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, schemas)
+	})
+	mux.HandleFunc("/db-api/tables", func(w http.ResponseWriter, r *http.Request) {
+		tables, err := a.DbListTables(r.URL.Query().Get("connId"), r.URL.Query().Get("db"), r.URL.Query().Get("schema"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, tables)
+	})
+	mux.HandleFunc("/db-api/columns", func(w http.ResponseWriter, r *http.Request) {
+		cols, err := a.DbGetColumns(r.URL.Query().Get("connId"), r.URL.Query().Get("db"), r.URL.Query().Get("schema"), r.URL.Query().Get("table"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, cols)
+	})
+	mux.HandleFunc("/db-api/indexes", func(w http.ResponseWriter, r *http.Request) {
+		idx, err := a.DbGetIndexes(r.URL.Query().Get("connId"), r.URL.Query().Get("db"), r.URL.Query().Get("schema"), r.URL.Query().Get("table"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, idx)
+	})
+	mux.HandleFunc("/db-api/foreignkeys", func(w http.ResponseWriter, r *http.Request) {
+		fks, err := a.DbGetForeignKeys(r.URL.Query().Get("connId"), r.URL.Query().Get("db"), r.URL.Query().Get("schema"), r.URL.Query().Get("table"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, fks)
+	})
+	mux.HandleFunc("/db-api/query", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ConnID string `json:"connId"`
+			DB     string `json:"db"`
+			SQL    string `json:"sql"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		result, _ := a.DbQuery(req.ConnID, req.DB, req.SQL)
+		jsonOK(w, result)
+	})
+
+	return mux, nil
+}
+
+// servePort binds mux to the first free port in navoro's range and serves it
+// in the background, returning the bound port. In production this backs the
+// window directly (see main.go's fallback path); in `wails3 dev` it's what
+// the Vite dev server proxies /vault-api, /connections-api and /db-api to
+// (core/frontend/vite.config.js assumes 9401, the first port tried here).
+func servePort(mux *http.ServeMux) (int, error) {
+	for port := 9401; port <= 9420; port++ {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			continue
+		}
+		go http.Serve(ln, mux)
+		return port, nil
+	}
+	return 0, fmt.Errorf("no free port available for navoro's local server")
+}

@@ -25,14 +25,22 @@ func (conn *DbConn) pgGetPool(database string) (*pgxpool.Pool, error) {
 		return p, nil
 	}
 
+	host := conn.Host
+	if host == "" {
+		// Tunneled mode: the DB is assumed to run on the SSH server's own
+		// localhost (classic "ssh into the db host" setup).
+		host = "127.0.0.1"
+	}
 	cfg, err := pgxpool.ParseConfig(fmt.Sprintf(
-		"host=127.0.0.1 port=%d user=%s password=%s dbname=%s sslmode=disable",
-		conn.Port, conn.User, conn.Password, database))
+		"host=%s port=%d user=%s password=%s dbname=%s sslmode=disable",
+		host, conn.Port, conn.User, conn.Password, database))
 	if err != nil {
 		return nil, err
 	}
-	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return conn.sshClient.Dial("tcp", addr)
+	if conn.sshClient != nil {
+		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return conn.sshClient.Dial("tcp", addr)
+		}
 	}
 	cfg.MaxConns = 4
 
@@ -56,8 +64,17 @@ func (conn *DbConn) myGetDB(database string) (*sql.DB, error) {
 	cfg := mysql.NewConfig()
 	cfg.User = conn.User
 	cfg.Passwd = conn.Password
-	cfg.Net = "condui-ssh"
-	cfg.Addr = fmt.Sprintf("%s@127.0.0.1:%d", conn.ID, conn.Port)
+	if conn.sshClient != nil {
+		cfg.Net = "condui-ssh"
+		cfg.Addr = fmt.Sprintf("%s@127.0.0.1:%d", conn.ID, conn.Port)
+	} else {
+		host := conn.Host
+		if host == "" {
+			host = "127.0.0.1"
+		}
+		cfg.Net = "tcp"
+		cfg.Addr = fmt.Sprintf("%s:%d", host, conn.Port)
+	}
 	cfg.DBName = database
 	cfg.ParseTime = true
 	cfg.MultiStatements = true

@@ -58,8 +58,18 @@ registration, with no changes needed anywhere else in the backend.
   with real introspection: columns, indexes, and foreign keys pulled from each engine's own system
   catalogs/data dictionary (`information_schema`, `pg_catalog`, `all_*` Oracle views, `rdb$*` Firebird system
   tables, `system_schema` Cassandra, etc.), not placeholders.
-- **Query editor** — multi-tab SQL/CQL/Cypher/Flux editor with a results grid, execution timing, and an error
-  panel.
+- **Query editor** — multi-tab SQL/CQL/Cypher/Flux editor (CodeMirror 6: syntax highlighting + schema-aware
+  autocomplete) with a results grid, execution timing, and an error panel.
+- **Editable results grid** — opening a table from the tree lets you edit cells, add, and delete rows inline
+  (generates the `UPDATE`/`INSERT`/`DELETE` for you), as long as the table has a detected primary key.
+- **Export / import** — export any result set as CSV or JSON; import a CSV file into an existing table with
+  column mapping and a preview.
+- **Full-schema ER diagram** — every table in the active database as a draggable node-link diagram connected
+  by its foreign keys (in addition to the per-table mini-ER in the Details panel).
+- **Backup / Restore** — logical `.sql` dump (best-effort `CREATE TABLE` + `INSERT`) and restore, portable
+  across connection modes since it runs through the same query engine as everything else.
+- **Structure sync** — compare a database's tables/columns against another saved connection and generate an
+  `ALTER`/`CREATE` script to bring the target in line.
 - **Graph visualization for Neo4j** — query results that carry nodes/relationships (including inside
   `collect()`, paths, or nested maps) render as an interactive node-link graph alongside the flattened table:
   drag nodes, pan, zoom, click a node to inspect its full properties. Falls back to the plain results table for
@@ -74,6 +84,8 @@ registration, with no changes needed anywhere else in the backend.
 - **Light/dark theme** — navoro brand palette (`core/frontend/src/theme.css`), togglable and persisted.
 - **SQLite over SFTP** — when a SQLite database lives on the remote host of a condui SSH session, navoro syncs
   the file locally, runs queries against the local copy, and syncs writes back.
+
+See [`docs/roadmap.md`](docs/roadmap.md) for the feature roadmap and scope notes on what's implemented vs. planned.
 
 ## Architecture
 

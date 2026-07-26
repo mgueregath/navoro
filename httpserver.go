@@ -133,6 +133,18 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 		}
 		jsonOK(w, map[string]bool{"ok": true})
 	})
+	mux.HandleFunc("/connections-api/test-params", func(w http.ResponseWriter, r *http.Request) {
+		var conn vault.DBConnection
+		if err := json.NewDecoder(r.Body).Decode(&conn); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.TestConnectionParams(conn); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("/connections-api/open", func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("id")
 		connID, err := a.OpenConnection(id)

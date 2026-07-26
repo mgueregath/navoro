@@ -1,19 +1,49 @@
-export default function QueryEditor({ value, onChange, onRun, running }) {
-  const onKeyDown = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault()
-      onRun()
-    }
-  }
+import { useMemo } from 'react'
+import CodeMirror from '@uiw/react-codemirror'
+import { sql } from '@codemirror/lang-sql'
+import { keymap } from '@codemirror/view'
+import { Prec } from '@codemirror/state'
+import { useTranslation } from '../i18n'
+
+// schema: { [tableName]: string[] columnNames } — used for autocomplete of
+// table/column names on top of @codemirror/lang-sql's built-in SQL keyword
+// completion. One dialect (`sql()`) is used for every engine, including
+// CQL/Cypher/Flux — an approximation, but close enough to be useful (shared
+// keywords, same punctuation/identifier rules) without needing four
+// separate language modes.
+export default function QueryEditor({ value, onChange, onRun, running, schema }) {
+  const { t } = useTranslation()
+  const extensions = useMemo(
+    () => [
+      sql({ schema: schema || {}, upperCaseKeywords: true }),
+      Prec.highest(
+        keymap.of([
+          {
+            key: 'Mod-Enter',
+            run: () => {
+              onRun()
+              return true
+            },
+          },
+        ]),
+      ),
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [schema],
+  )
+
   return (
-    <textarea
-      className="font-mono sql-editor"
-      spellCheck={false}
-      placeholder={'-- Escribe tu SQL aquí\n-- SELECT * FROM tabla LIMIT 100'}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      onKeyDown={onKeyDown}
-      disabled={running}
-    />
+    <div className="sql-editor-wrap">
+      <CodeMirror
+        value={value}
+        height="100%"
+        className="sql-editor-cm font-mono"
+        placeholder={t('queryEditor.placeholder')}
+        basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: true }}
+        extensions={extensions}
+        editable={!running}
+        onChange={onChange}
+      />
+    </div>
   )
 }

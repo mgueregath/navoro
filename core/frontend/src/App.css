@@ -60,6 +60,7 @@
   border-radius: 6px;
   cursor: pointer;
   font-size: 12px;
+  user-select: none;
 }
 
 .sb-conn:hover {
@@ -78,6 +79,12 @@
   flex-shrink: 0;
 }
 
+.sb-conn-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
 .sb-conn-name {
   flex: 1;
   overflow: hidden;
@@ -94,10 +101,28 @@
   opacity: 1;
 }
 
-.sb-chevron {
-  width: 12px;
+.sb-conn-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
   flex-shrink: 0;
-  font-size: 10px;
+}
+
+@keyframes sb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: sb-spin 1s linear infinite;
+}
+
+.sb-chevron {
+  width: 14px;
+  flex-shrink: 0;
+  display: inline-flex;
   color: var(--text-muted);
 }
 
@@ -113,6 +138,7 @@
   border-radius: 6px;
   cursor: pointer;
   font-size: 12px;
+  user-select: none;
 }
 
 .sb-node:hover {
@@ -120,7 +146,7 @@
 }
 
 .sb-node.l1 {
-  padding-left: 14px;
+  padding-left: 10px;
 }
 
 .sb-node.l2 {
@@ -128,7 +154,7 @@
 }
 
 .sb-node.l3 {
-  padding-left: 38px;
+  padding-left: 45px;
 }
 
 .sb-node.table.active {
@@ -137,7 +163,8 @@
 }
 
 .sb-node-icon {
-  font-size: 10px;
+  display: inline-flex;
+  flex-shrink: 0;
   color: var(--text-muted);
 }
 
@@ -209,17 +236,41 @@
   margin: 0;
 }
 
-.topbar-hint {
-  font-size: 10px;
-  color: var(--text-muted);
+.query-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .query-tabs {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
+  gap: 2px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
-  padding: 0 8px;
+  padding: 4px 8px 0;
+}
+
+.query-ctx-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.query-ctx-sep {
+  color: var(--border);
+}
+
+.query-ctx-dbsel {
+  width: 160px;
+  margin: 0;
 }
 
 .query-tab {
@@ -228,15 +279,25 @@
   gap: 6px;
   padding: 7px 12px;
   font-size: 12px;
-  border-bottom: 2px solid transparent;
   cursor: pointer;
   color: var(--text-muted);
+  border: 1px solid transparent;
+  border-top-width: 2px;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  margin-bottom: -1px;
 }
 
+/* Punches through the tab row's bottom border and matches the toolbar's
+   background right below it, so the active tab reads as physically
+   attached to its content instead of a separate floating strip. */
 .query-tab.on {
   color: var(--text);
-  border-bottom-color: var(--accent);
   font-weight: 600;
+  background: var(--surface);
+  border-color: var(--border);
+  border-top-color: var(--accent);
+  border-bottom: 1px solid var(--surface);
 }
 
 .query-tab-close {
@@ -255,17 +316,57 @@
   padding: 4px 10px;
 }
 
-.sql-editor {
-  width: 100%;
-  height: 140px;
-  resize: vertical;
-  border: none;
+.sql-editor-wrap {
+  height: 160px;
   border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.sql-editor-cm {
+  height: 100%;
+}
+
+.sql-editor-cm .cm-editor {
+  height: 100%;
   background: var(--surface);
   color: var(--text);
-  padding: 10px 12px;
   font-size: 12px;
-  outline: none;
+}
+
+.sql-editor-cm .cm-scroller {
+  font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
+}
+
+.sql-editor-cm .cm-gutters {
+  background: var(--surface-2);
+  color: var(--text-muted);
+  border-right: 1px solid var(--border);
+}
+
+.sql-editor-cm .cm-activeLine,
+.sql-editor-cm .cm-activeLineGutter {
+  background: var(--surface-2);
+}
+
+.sql-editor-cm .cm-content {
+  caret-color: var(--accent);
+}
+
+.sql-editor-cm .cm-selectionBackground,
+.sql-editor-cm ::selection {
+  background: var(--accent) !important;
+  opacity: 0.25;
+}
+
+.sql-editor-cm .cm-tooltip-autocomplete {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.sql-editor-cm .cm-tooltip-autocomplete ul li[aria-selected] {
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .results-panel {
@@ -342,9 +443,149 @@
   top: 0;
 }
 
+.grid--resizable {
+  table-layout: fixed;
+}
+
+.grid--resizable th {
+  position: relative;
+  cursor: pointer;
+  user-select: none;
+  overflow: hidden;
+}
+
+.grid--resizable td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-th-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 1;
+}
+
+.grid-resizer:hover,
+.grid-resizer:active {
+  background: var(--accent);
+  opacity: 0.5;
+}
+
 .null-val {
   color: var(--text-muted);
   font-style: italic;
+}
+
+.results-export-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  margin-right: 4px;
+}
+
+.grid-cell-input {
+  width: 100%;
+  min-width: 80px;
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+.grid-actions {
+  white-space: nowrap;
+  text-align: center;
+}
+
+.grid-action-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  margin-right: 4px;
+}
+
+.grid-action-btn:hover {
+  border-color: var(--accent);
+}
+
+/* ── Context menu ── */
+.ctx-menu {
+  position: fixed;
+  z-index: 200;
+  min-width: 200px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(18, 35, 63, 0.25);
+  padding: 4px;
+}
+
+.ctx-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  border: none;
+  background: none;
+  text-align: left;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text);
+  border-radius: 5px;
+}
+
+.ctx-menu-item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.ctx-menu-item:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.ctx-menu-item.danger {
+  color: var(--error);
+}
+
+.ctx-menu-item svg {
+  flex-shrink: 0;
+}
+
+.ctx-menu-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 2px;
+}
+
+.er-modal {
+  width: 1040px;
+  max-width: 95vw;
+}
+
+.import-map-row {
+  display: grid;
+  grid-template-columns: 1fr 16px 1fr;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
 }
 
 /* ── Graph view (Neo4j) ── */

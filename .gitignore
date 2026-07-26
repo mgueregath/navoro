@@ -1,5 +1,6 @@
 .task
 bin
+/navoro
 /frontend
 core/frontend/dist
 core/frontend/node_modules

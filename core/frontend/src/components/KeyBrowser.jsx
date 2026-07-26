@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { useTranslation } from '../i18n'
 
 export default function KeyBrowser({ workspace, onDisconnect }) {
+  const { t } = useTranslation()
   const { connId, label } = workspace
   const [databases, setDatabases] = useState(['0'])
   const [database, setDatabase] = useState('0')
@@ -58,7 +60,7 @@ export default function KeyBrowser({ workspace, onDisconnect }) {
   }
 
   const deleteKey = async (key) => {
-    if (!confirm(`¿Eliminar la key "${key}"?`)) return
+    if (!confirm(t('keyBrowser.confirmDeleteKey', { key }))) return
     try {
       await api.kvDeleteKey(connId, database, key)
       if (selectedKey === key) {
@@ -94,22 +96,22 @@ export default function KeyBrowser({ workspace, onDisconnect }) {
           value={pattern}
           onChange={(e) => setPattern(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && loadKeys()}
-          placeholder="patrón (ej. user:*)"
+          placeholder={t('keyBrowser.patternPlaceholder')}
         />
         <button className="btn" onClick={loadKeys} disabled={loading}>
-          {loading ? 'Buscando…' : 'Buscar'}
+          {loading ? t('keyBrowser.searching') : t('keyBrowser.searchButton')}
         </button>
         <div style={{ flex: 1 }} />
         {onDisconnect && (
           <button className="btn" onClick={onDisconnect}>
-            Desconectar
+            {t('common.disconnect')}
           </button>
         )}
       </div>
 
       <div className="kv-body">
         <div className="kv-keys">
-          {keys.length === 0 && <div className="empty-hint small">Sin resultados.</div>}
+          {keys.length === 0 && <div className="empty-hint small">{t('keyBrowser.noResults')}</div>}
           {keys.map((k) => (
             <div key={k} className={`kv-key${selectedKey === k ? ' active' : ''}`} onClick={() => openKey(k)}>
               <span className="kv-key-name">{k}</span>
@@ -126,21 +128,25 @@ export default function KeyBrowser({ workspace, onDisconnect }) {
           ))}
         </div>
         <div className="kv-value">
-          {!selectedKey && <div className="empty-hint">Selecciona una key para ver su valor.</div>}
+          {!selectedKey && <div className="empty-hint">{t('keyBrowser.selectKeyHint')}</div>}
           {selectedKey && value && (
             <>
               <div className="kv-value-meta">
                 <span className="badge">{value.type}</span>
                 <span>{selectedKey}</span>
                 <span style={{ color: 'var(--text-muted)' }}>
-                  {value.ttl === -1 ? 'sin expiración' : value.ttl === -2 ? 'no existe' : `TTL: ${value.ttl}s`}
+                  {value.ttl === -1
+                    ? t('keyBrowser.noExpiration')
+                    : value.ttl === -2
+                      ? t('keyBrowser.doesNotExist')
+                      : t('keyBrowser.ttl', { seconds: value.ttl })}
                 </span>
               </div>
               {value.type === 'string' ? (
                 <>
                   <textarea className="font-mono kv-value-editor" value={editValue} onChange={(e) => setEditValue(e.target.value)} />
                   <button className="btn btn-primary" onClick={saveValue}>
-                    Guardar
+                    {t('common.save')}
                   </button>
                 </>
               ) : (

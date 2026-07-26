@@ -109,6 +109,22 @@ button {
   border-color: var(--accent-strong);
 }
 
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn-icon svg {
+  flex-shrink: 0;
+}
+
+.btn-sm {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
 .input {
   width: 100%;
   border: 1px solid var(--border);
@@ -145,6 +161,32 @@ button {
   color: var(--error);
   font-size: 11px;
   margin-bottom: 10px;
+}
+
+.success-text {
+  color: var(--success);
+  font-size: 11px;
+  margin-bottom: 10px;
+}
+
+.test-result-banner {
+  font-size: 11px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  margin-bottom: 10px;
+  border: 1px solid;
+}
+
+.test-result-banner.ok {
+  color: var(--success);
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, var(--surface));
+}
+
+.test-result-banner.fail {
+  color: var(--error);
+  border-color: var(--error);
+  background: color-mix(in srgb, var(--error) 12%, var(--surface));
 }
 
 .overlay {

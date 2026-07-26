@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import { FiZap, FiLoader } from 'react-icons/fi'
 import { api, TYPE_LABEL } from '../api'
+import { useTranslation } from '../i18n'
 
 const DEFAULT_PORTS = {
   postgresql: 5432,
@@ -24,45 +26,57 @@ const DEFAULT_PORTS = {
 // required: a single fixed database/service per connection, not something
 // browsable via ListDatabases.
 const NEEDS_DATABASE_FIELD = new Set(['oracle', 'firebird', 'snowflake', 'influxdb2'])
-const DATABASE_FIELD_LABEL = {
-  oracle: 'Servicio (service name)',
-  firebird: 'Ruta del archivo de base de datos',
-  snowflake: 'Base de datos inicial',
-  influxdb2: 'Organización (org)',
+const DATABASE_FIELD_LABEL_KEY = {
+  oracle: 'connectionModal.dbFieldOracle',
+  firebird: 'connectionModal.dbFieldFirebird',
+  snowflake: 'connectionModal.dbFieldSnowflake',
+  influxdb2: 'connectionModal.dbFieldInfluxdb2',
 }
-// Snowflake is reached by account identifier over HTTPS, not host:port.
-const HOST_LABEL = { snowflake: 'Cuenta (account identifier)' }
 
-export default function ConnectionModal({ onClose, onSaved }) {
-  const [name, setName] = useState('')
-  const [dbType, setDbType] = useState('postgresql')
-  const [host, setHost] = useState('')
-  const [port, setPort] = useState(String(DEFAULT_PORTS.postgresql))
-  const [username, setUsername] = useState('')
+// initial: an existing saved connection (from api.listConnections) to edit
+// in place instead of creating a new one. Its password fields always come
+// back redacted (see vault/store.go Store.List) — leaving the password
+// inputs blank on edit keeps the previously stored password, only
+// overwriting it if the user types a new one.
+export default function ConnectionModal({ onClose, onSaved, initial }) {
+  const { t } = useTranslation()
+  const isEditing = !!initial
+  const [name, setName] = useState(initial?.name || '')
+  const [dbType, setDbType] = useState(initial?.dbType || 'postgresql')
+  const [host, setHost] = useState(initial?.host || '')
+  const [port, setPort] = useState(String(initial?.port || DEFAULT_PORTS.postgresql))
+  const [username, setUsername] = useState(initial?.username || '')
   const [password, setPassword] = useState('')
-  const [path, setPath] = useState('')
-  const [useTunnel, setUseTunnel] = useState(false)
-  const [tHost, setTHost] = useState('')
-  const [tPort, setTPort] = useState('22')
-  const [tUser, setTUser] = useState('')
-  const [tAuth, setTAuth] = useState('password')
+  const [path, setPath] = useState(initial?.path || '')
+  const [useTunnel, setUseTunnel] = useState(!!initial?.sshTunnel)
+  const [tHost, setTHost] = useState(initial?.sshTunnel?.host || '')
+  const [tPort, setTPort] = useState(String(initial?.sshTunnel?.port || '22'))
+  const [tUser, setTUser] = useState(initial?.sshTunnel?.username || '')
+  const [tAuth, setTAuth] = useState(initial?.sshTunnel?.authType || 'password')
   const [tPass, setTPass] = useState('')
-  const [tKey, setTKey] = useState('')
+  const [tKey, setTKey] = useState(initial?.sshTunnel?.privateKeyPath || '')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState(null) // {ok, message} | null
 
   const isSqlite = dbType === 'sqlite'
   const isSnowflake = dbType === 'snowflake'
   const needsDatabaseField = NEEDS_DATABASE_FIELD.has(dbType)
+  // Editing an existing connection redacts its stored password (see the
+  // comment above) — testing would silently send an empty password unless
+  // the user re-enters it, which reads as a false negative rather than an
+  // obvious "you need to retype this" cue.
+  const needsPasswordToTest = isEditing && !isSqlite && !password
 
-  const onTypeChange = (t) => {
-    setDbType(t)
-    if (t !== 'sqlite' && DEFAULT_PORTS[t]) setPort(String(DEFAULT_PORTS[t]))
+  const onTypeChange = (type) => {
+    setDbType(type)
+    if (type !== 'sqlite' && DEFAULT_PORTS[type]) setPort(String(DEFAULT_PORTS[type]))
   }
 
-  const submit = async () => {
-    setError('')
+  const buildBody = () => {
     const body = { name: name || `${dbType} connection`, dbType }
+    if (isEditing) body.id = initial.id
     if (isSqlite) {
       body.path = path
     } else {
@@ -82,9 +96,20 @@ export default function ConnectionModal({ onClose, onSaved }) {
         }
       }
     }
+    return body
+  }
+
+  const submit = async () => {
+    setError('')
+    const body = buildBody()
+    // Editing: omit password fields entirely (not as '') when left blank,
+    // so the backend keeps what's already stored instead of wiping it.
+    if (isEditing && !password) delete body.password
+    if (isEditing && body.sshTunnel && !tPass && tAuth === 'password') delete body.sshTunnel.password
     setSaving(true)
     try {
-      await api.createConnection(body)
+      if (isEditing) await api.updateConnection(body)
+      else await api.createConnection(body)
       onSaved()
     } catch (e) {
       setError(String(e.message || e))
@@ -93,16 +118,29 @@ export default function ConnectionModal({ onClose, onSaved }) {
     }
   }
 
+  const testConnection = async () => {
+    setTestResult(null)
+    setTesting(true)
+    try {
+      await api.testConnectionParams(buildBody())
+      setTestResult({ ok: true, message: t('connectionModal.testSuccess') })
+    } catch (e) {
+      setTestResult({ ok: false, message: String(e.message || e) })
+    } finally {
+      setTesting(false)
+    }
+  }
+
   return (
     <div className="overlay">
       <div className="overlay-card" style={{ width: 400 }}>
-        <h2 className="font-brand">Nueva conexión</h2>
-        <p>Se guarda cifrada con tu contraseña maestra.</p>
+        <h2 className="font-brand">{isEditing ? t('connectionModal.editTitle') : t('connectionModal.newTitle')}</h2>
+        <p>{t('connectionModal.subtitle')}</p>
 
-        <label className="label">Nombre</label>
-        <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Producción" />
+        <label className="label">{t('connectionModal.name')}</label>
+        <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('connectionModal.namePlaceholder')} />
 
-        <label className="label">Tipo</label>
+        <label className="label">{t('connectionModal.type')}</label>
         <select className="input" value={dbType} onChange={(e) => onTypeChange(e.target.value)}>
           {Object.entries(TYPE_LABEL).map(([value, label]) => (
             <option key={value} value={value}>
@@ -113,71 +151,99 @@ export default function ConnectionModal({ onClose, onSaved }) {
 
         {isSqlite ? (
           <>
-            <label className="label">Ruta del archivo .db</label>
-            <input className="input" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/ruta/a/archivo.db" />
+            <label className="label">{t('connectionModal.sqlitePath')}</label>
+            <input className="input" value={path} onChange={(e) => setPath(e.target.value)} placeholder={t('connectionModal.sqlitePathPlaceholder')} />
           </>
         ) : (
           <>
-            <label className="label">{HOST_LABEL[dbType] || 'Host'}</label>
+            <label className="label">{isSnowflake ? t('connectionModal.snowflakeAccount') : t('connectionModal.host')}</label>
             <input
               className="input"
               value={host}
               onChange={(e) => setHost(e.target.value)}
-              placeholder={isSnowflake ? 'miempresa-mi_cuenta' : '127.0.0.1'}
+              placeholder={isSnowflake ? t('connectionModal.snowflakeAccountPlaceholder') : t('connectionModal.hostPlaceholder')}
             />
             {!isSnowflake && (
               <>
-                <label className="label">Puerto</label>
+                <label className="label">{t('connectionModal.port')}</label>
                 <input className="input" type="number" value={port} onChange={(e) => setPort(e.target.value)} />
               </>
             )}
             {needsDatabaseField && (
               <>
-                <label className="label">{DATABASE_FIELD_LABEL[dbType]}</label>
+                <label className="label">{t(DATABASE_FIELD_LABEL_KEY[dbType])}</label>
                 <input className="input" value={path} onChange={(e) => setPath(e.target.value)} />
               </>
             )}
-            <label className="label">Usuario</label>
+            <label className="label">{t('common.username')}</label>
             <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} />
-            <label className="label">Contraseña</label>
-            <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <label className="label">{t('common.password')}</label>
+            <input
+              className="input"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={isEditing ? t('connectionModal.passwordKeepPlaceholder') : ''}
+            />
 
             {!isSnowflake && (
               <label className="chk-row">
                 <input type="checkbox" checked={useTunnel} onChange={(e) => setUseTunnel(e.target.checked)} />
-                Usar túnel SSH
+                {t('connectionModal.useSshTunnel')}
               </label>
             )}
             {useTunnel && !isSnowflake && (
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginBottom: 10 }}>
-                <label className="label">SSH Host</label>
+                <label className="label">{t('connectionModal.sshHost')}</label>
                 <input className="input" value={tHost} onChange={(e) => setTHost(e.target.value)} />
-                <label className="label">SSH Puerto</label>
+                <label className="label">{t('connectionModal.sshPort')}</label>
                 <input className="input" type="number" value={tPort} onChange={(e) => setTPort(e.target.value)} />
-                <label className="label">SSH Usuario</label>
+                <label className="label">{t('connectionModal.sshUsername')}</label>
                 <input className="input" value={tUser} onChange={(e) => setTUser(e.target.value)} />
-                <label className="label">Autenticación</label>
+                <label className="label">{t('connectionModal.authentication')}</label>
                 <select className="input" value={tAuth} onChange={(e) => setTAuth(e.target.value)}>
-                  <option value="password">Contraseña</option>
-                  <option value="private_key">Llave privada</option>
+                  <option value="password">{t('common.password')}</option>
+                  <option value="private_key">{t('connectionModal.privateKey')}</option>
                 </select>
                 {tAuth === 'password' ? (
-                  <input className="input" type="password" placeholder="SSH Contraseña" value={tPass} onChange={(e) => setTPass(e.target.value)} />
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder={isEditing ? t('connectionModal.sshPasswordKeepPlaceholder') : t('connectionModal.sshPasswordPlaceholder')}
+                    value={tPass}
+                    onChange={(e) => setTPass(e.target.value)}
+                  />
                 ) : (
-                  <input className="input" placeholder="Ruta de la llave privada" value={tKey} onChange={(e) => setTKey(e.target.value)} />
+                  <input
+                    className="input"
+                    placeholder={t('connectionModal.privateKeyPathPlaceholder')}
+                    value={tKey}
+                    onChange={(e) => setTKey(e.target.value)}
+                  />
                 )}
               </div>
             )}
           </>
         )}
 
+        {needsPasswordToTest && <div className="empty-hint small" style={{ marginBottom: 6 }}>{t('connectionModal.needsPasswordToTest')}</div>}
+        {testResult && (
+          <div className={`test-result-banner${testResult.ok ? ' ok' : ' fail'}`}>{testResult.message}</div>
+        )}
         {error && <div className="error-text">{error}</div>}
-        <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}>
+          <button className="btn btn-icon btn-sm" disabled={testing || needsPasswordToTest} onClick={testConnection}>
+            {testing ? <FiLoader size={11} className="spin" /> : <FiZap size={11} />}
+            {testing ? t('connectionModal.testing') : t('common.testConnection')}
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-primary" style={{ flex: 1 }} disabled={saving} onClick={submit}>
-            {saving ? 'Guardando…' : 'Guardar'}
+            {saving ? t('connectionModal.saving') : isEditing ? t('connectionModal.saveChanges') : t('common.save')}
           </button>
           <button className="btn" onClick={onClose}>
-            Cancelar
+            {t('common.cancel')}
           </button>
         </div>
       </div>

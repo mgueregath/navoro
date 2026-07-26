@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { api } from '../api'
+import { useTranslation } from '../i18n'
 
 export default function VaultGate({ mode, onDone }) {
+  const { t } = useTranslation()
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -23,24 +25,20 @@ export default function VaultGate({ mode, onDone }) {
   return (
     <div className="overlay">
       <div className="overlay-card">
-        <h2 className="font-brand">{mode === 'setup' ? 'Crear contraseña maestra' : 'Desbloquear vault'}</h2>
-        <p>
-          {mode === 'setup'
-            ? 'Esta contraseña cifra tus conexiones guardadas. No se puede recuperar si la olvidas.'
-            : 'Ingresa tu contraseña maestra para ver tus conexiones.'}
-        </p>
+        <h2 className="font-brand">{mode === 'setup' ? t('vaultGate.setupTitle') : t('vaultGate.unlockTitle')}</h2>
+        <p>{mode === 'setup' ? t('vaultGate.setupSubtitle') : t('vaultGate.unlockSubtitle')}</p>
         <input
           className="input"
           type="password"
           autoFocus
-          placeholder="Contraseña maestra"
+          placeholder={t('vaultGate.passwordPlaceholder')}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && submit()}
         />
         {error && <div className="error-text">{error}</div>}
         <button className="btn btn-primary" style={{ width: '100%' }} disabled={loading} onClick={submit}>
-          {loading ? 'Cargando…' : 'Continuar'}
+          {loading ? t('common.loading') : t('vaultGate.continue')}
         </button>
       </div>
     </div>

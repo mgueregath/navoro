@@ -207,6 +207,12 @@ func (m *Manager) ConnectLocalSQLite(sessionID, path string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("SQLite path is required")
 	}
+	// modernc.org/sqlite happily creates a new empty database file if path
+	// doesn't exist, which would make connecting/testing a typo'd path
+	// silently "succeed" against a brand-new empty file instead of erroring.
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("SQLite file not found: %s", path)
+	}
 	driver, err := openSQLite(path)
 	if err != nil {
 		return "", err

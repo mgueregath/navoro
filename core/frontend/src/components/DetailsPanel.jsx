@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { useTranslation } from '../i18n'
 
 export default function DetailsPanel({ selection, onClose }) {
+  const { t } = useTranslation()
   const [tab, setTab] = useState('table')
   const [columns, setColumns] = useState([])
   const [indexes, setIndexes] = useState([])
@@ -30,7 +32,7 @@ export default function DetailsPanel({ selection, onClose }) {
     <div id="details-panel">
       <div className="details-header">
         <span className="font-brand" style={{ fontWeight: 600 }}>
-          DETALLES
+          {t('detailsPanel.title')}
         </span>
         <button className="btn" style={{ padding: '2px 8px' }} onClick={onClose}>
           ✕
@@ -38,10 +40,10 @@ export default function DetailsPanel({ selection, onClose }) {
       </div>
       <div className="details-tabs">
         <button className={`res-tab${tab === 'table' ? ' on' : ''}`} onClick={() => setTab('table')}>
-          Tabla
+          {t('detailsPanel.tabTable')}
         </button>
         <button className={`res-tab${tab === 'info' ? ' on' : ''}`} onClick={() => setTab('info')}>
-          Información
+          {t('detailsPanel.tabInfo')}
         </button>
       </div>
 
@@ -50,15 +52,15 @@ export default function DetailsPanel({ selection, onClose }) {
           <span className="details-icon">▤</span>
           <div>
             <div style={{ fontWeight: 600 }}>{selection.table}</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Tabla</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{t('detailsPanel.tableLabel')}</div>
           </div>
         </div>
 
-        {loading && <div className="empty-hint">Cargando…</div>}
+        {loading && <div className="empty-hint">{t('common.loading')}</div>}
 
         {!loading && tab === 'table' && (
           <>
-            <div className="details-section-title">Columnas</div>
+            <div className="details-section-title">{t('detailsPanel.columns')}</div>
             {columns.map((c) => (
               <div className="details-row" key={c.name}>
                 <span>{c.name}</span>
@@ -69,8 +71,8 @@ export default function DetailsPanel({ selection, onClose }) {
               </div>
             ))}
 
-            <div className="details-section-title">Índices</div>
-            {indexes.length === 0 && <div className="empty-hint small">Sin índices.</div>}
+            <div className="details-section-title">{t('detailsPanel.indexes')}</div>
+            {indexes.length === 0 && <div className="empty-hint small">{t('detailsPanel.noIndexes')}</div>}
             {indexes.map((ix) => (
               <div className="details-row" key={ix.name}>
                 <span>{ix.name}</span>
@@ -81,8 +83,8 @@ export default function DetailsPanel({ selection, onClose }) {
               </div>
             ))}
 
-            <div className="details-section-title">Foreign Keys</div>
-            {foreignKeys.length === 0 && <div className="empty-hint small">Sin foreign keys.</div>}
+            <div className="details-section-title">{t('detailsPanel.foreignKeys')}</div>
+            {foreignKeys.length === 0 && <div className="empty-hint small">{t('detailsPanel.noForeignKeys')}</div>}
             {foreignKeys.map((fk) => (
               <div className="details-row" key={fk.name + fk.column}>
                 <span>{fk.column}</span>
@@ -94,7 +96,7 @@ export default function DetailsPanel({ selection, onClose }) {
 
             {foreignKeys.length > 0 && (
               <>
-                <div className="details-section-title">Diagrama ER</div>
+                <div className="details-section-title">{t('common.erDiagram')}</div>
                 <MiniErDiagram table={selection.table} columns={columns} foreignKeys={foreignKeys} />
               </>
             )}
@@ -103,13 +105,13 @@ export default function DetailsPanel({ selection, onClose }) {
 
         {!loading && tab === 'info' && (
           <div className="empty-hint">
-            Motor: {selection.dbType || '—'}
+            {t('detailsPanel.engine', { engine: selection.dbType || '—' })}
             <br />
-            Base de datos: {selection.db}
+            {t('detailsPanel.database', { database: selection.db })}
             {selection.schema && (
               <>
                 <br />
-                Schema: {selection.schema}
+                {t('detailsPanel.schema', { schema: selection.schema })}
               </>
             )}
           </div>

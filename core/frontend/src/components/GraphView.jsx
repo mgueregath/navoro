@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from '../i18n'
 
 // Simple force-directed layout (repulsion + spring edges + centering),
 // run entirely client-side so we don't need to add a graphing library just
@@ -14,6 +15,7 @@ function colorFor(label) {
 }
 
 export default function GraphView({ graph }) {
+  const { t } = useTranslation()
   const svgRef = useRef(null)
   const simRef = useRef({ nodes: [], edges: [] })
   const [, forceTick] = useState(0)
@@ -169,7 +171,7 @@ export default function GraphView({ graph }) {
   const { nodes, edges, byId } = simRef.current
 
   if (!graph || graph.nodes.length === 0) {
-    return <div className="empty-hint">Sin nodos para graficar.</div>
+    return <div className="empty-hint">{t('graphView.noNodes')}</div>
   }
 
   return (
@@ -255,7 +257,7 @@ export default function GraphView({ graph }) {
               {Object.keys(selected.props || {}).length === 0 && (
                 <tr>
                   <td colSpan={2} className="null-val">
-                    Sin propiedades
+                    {t('graphView.noProperties')}
                   </td>
                 </tr>
               )}
@@ -264,9 +266,7 @@ export default function GraphView({ graph }) {
         </div>
       )}
 
-      <div className="graph-legend">
-        {nodes.length} nodos · {edges.length} relaciones — arrastra para mover, rueda para zoom, fondo para desplazar
-      </div>
+      <div className="graph-legend">{t('graphView.legend', { nodes: nodes.length, edges: edges.length })}</div>
     </div>
   )
 }

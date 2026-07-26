@@ -131,6 +131,7 @@ export const api = {
   updateConnection: (conn) => request('/connections-api/update', { method: 'POST', body: JSON.stringify(conn) }),
   deleteConnection: (id) => request('/connections-api/delete?id=' + encodeURIComponent(id), { method: 'DELETE' }),
   testConnection: (id) => request('/connections-api/test?id=' + encodeURIComponent(id), { method: 'POST' }),
+  testConnectionParams: (conn) => request('/connections-api/test-params', { method: 'POST', body: JSON.stringify(conn) }),
   openConnection: (id) => request('/connections-api/open?id=' + encodeURIComponent(id), { method: 'POST' }),
 
   // db queries
@@ -152,7 +153,7 @@ export const api = {
     request(
       `/db-api/foreignkeys?connId=${encodeURIComponent(connId)}&db=${encodeURIComponent(db)}&schema=${encodeURIComponent(schema || '')}&table=${encodeURIComponent(table)}`,
     ),
-  query: (connId, db, sql) => request('/db-api/query', { method: 'POST', body: JSON.stringify({ connId, db, sql }) }),
+  query: (connId, db, sql, signal) => request('/db-api/query', { method: 'POST', body: JSON.stringify({ connId, db, sql }), signal }),
   credentials: {
     get: (type, port) => request(`/db-api/credentials?type=${encodeURIComponent(type)}&port=${port}`),
     save: (type, port, user, password) =>

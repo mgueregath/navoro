@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api, config, normalizeType, defaultUser } from '../api'
+import { useTranslation } from '../i18n'
 
 export default function EmbeddedConnectForm({ onConnected }) {
+  const { t } = useTranslation()
   const { session, dbType, port, path } = config
   const nt = normalizeType(dbType)
   const [user, setUser] = useState('')
@@ -45,10 +47,10 @@ export default function EmbeddedConnectForm({ onConnected }) {
     <div className="overlay" style={{ background: 'var(--bg)', position: 'static', height: '100%' }}>
       <div className="overlay-card">
         <h2 className="font-brand">{dbType}</h2>
-        <p>Puerto :{port}</p>
-        <label className="label">Usuario</label>
+        <p>{t('embeddedConnect.portLabel', { port })}</p>
+        <label className="label">{t('common.username')}</label>
         <input className="input" autoFocus value={user} onChange={(e) => setUser(e.target.value)} />
-        <label className="label">Contraseña</label>
+        <label className="label">{t('common.password')}</label>
         <input
           className="input"
           type="password"
@@ -58,11 +60,11 @@ export default function EmbeddedConnectForm({ onConnected }) {
         />
         <label className="chk-row">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-          Recordar credenciales
+          {t('embeddedConnect.rememberCredentials')}
         </label>
         {error && <div className="error-text">{error}</div>}
         <button className="btn btn-primary" style={{ width: '100%' }} disabled={connecting} onClick={connect}>
-          {connecting ? 'Conectando…' : 'Conectar'}
+          {connecting ? t('embeddedConnect.connecting') : t('common.connect')}
         </button>
       </div>
     </div>

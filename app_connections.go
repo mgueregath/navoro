@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/pkg/sftp"
 
 	core "github.com/mgueregath/navoro/core"
@@ -104,6 +105,73 @@ func (a *App) OpenConnection(id string) (string, error) {
 // error without leaving the connection registered.
 func (a *App) TestConnection(id string) error {
 	connID, err := a.OpenConnection(id)
+	if err != nil {
+		return err
+	}
+	a.manager.Disconnect(connID)
+	return nil
+}
+
+// TestConnectionParams mirrors TestConnection but works on unsaved form
+// values (used by the "Probar conexión" button in ConnectionModal before —
+// or without — clicking Guardar): passwords arrive as plaintext, not the
+// vault-encrypted ciphertext OpenConnection expects from a.store.Get, so
+// this bypasses the store entirely instead of requiring a save first.
+func (a *App) TestConnectionParams(conn vault.DBConnection) error {
+	testID := "test-" + uuid.NewString()
+	password := ""
+	if conn.Password != nil {
+		password = *conn.Password
+	}
+	isKV := core.IsKVEngine(core.NormalizeDbType(conn.DBType))
+
+	var connID string
+	var err error
+
+	if conn.SSHTunnel == nil {
+		switch {
+		case conn.DBType == "sqlite":
+			connID, err = a.manager.ConnectLocalSQLite(testID, conn.Path)
+		case isKV:
+			connID, err = a.manager.ConnectKVDirect(testID, conn.DBType, conn.Host, conn.Port, conn.Username, password)
+		default:
+			connID, err = a.manager.ConnectDirect(testID, conn.DBType, conn.Host, conn.Port, conn.Username, password, conn.Path)
+		}
+	} else {
+		tunnelPassword := ""
+		if conn.SSHTunnel.Password != nil {
+			tunnelPassword = *conn.SSHTunnel.Password
+		}
+		client, dialErr := sshtunnel.Dial(sshtunnel.Config{
+			Host:           conn.SSHTunnel.Host,
+			Port:           conn.SSHTunnel.Port,
+			Username:       conn.SSHTunnel.Username,
+			AuthType:       conn.SSHTunnel.AuthType,
+			Password:       tunnelPassword,
+			PrivateKeyPath: strVal(conn.SSHTunnel.PrivateKeyPath),
+		})
+		if dialErr != nil {
+			return dialErr
+		}
+		switch {
+		case conn.DBType == "sqlite":
+			var sftpClient *sftp.Client
+			sftpClient, err = sftp.NewClient(client)
+			if err != nil {
+				client.Close()
+				return err
+			}
+			connID, err = a.manager.ConnectSQLite(sftpClient, testID, conn.Path)
+		case isKV:
+			connID, err = a.manager.ConnectKV(client, testID, conn.DBType, conn.Port, conn.Username, password)
+		default:
+			connID, err = a.manager.Connect(client, testID, conn.DBType, conn.Port, conn.Username, password, conn.Path)
+		}
+		if err != nil {
+			client.Close()
+		}
+	}
+
 	if err != nil {
 		return err
 	}

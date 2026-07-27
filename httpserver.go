@@ -277,6 +277,290 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 		}
 	})
 
+	// ── DDL / backup-restore (relational + KV) ──────────────────────────
+	mux.HandleFunc("/ddl-api/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		caps, err := a.DbCapabilities(r.URL.Query().Get("connId"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, caps)
+	})
+	mux.HandleFunc("/ddl-api/create-database", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, Name string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.DbCreateDatabase(req.ConnID, req.Name); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/drop-database", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, Name string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.DbDropDatabase(req.ConnID, req.Name); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/create-schema", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, DB, Schema string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.DbCreateSchema(req.ConnID, req.DB, req.Schema); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/drop-schema", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, DB, Schema string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.DbDropSchema(req.ConnID, req.DB, req.Schema); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/create-table", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ConnID, DB, Schema, Table string
+			Columns                   []core.ColumnDef
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.DbCreateTable(req.ConnID, req.DB, req.Schema, req.Table, req.Columns); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/drop-table", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, DB, Schema, Table string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.DbDropTable(req.ConnID, req.DB, req.Schema, req.Table); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/backup", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		script, err := a.DbBackup(q.Get("connId"), q.Get("db"), q.Get("schema"), q.Get("table"), q.Get("scope"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]string{"script": script})
+	})
+	mux.HandleFunc("/ddl-api/restore", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, DB, Script string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.DbRestore(req.ConnID, req.DB, req.Script); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+
+	// ── KV DDL / backup-restore (Mongo/Redis/Elasticsearch) ─────────────
+	mux.HandleFunc("/ddl-api/kv-create-database", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, Name string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.KVCreateDatabase(req.ConnID, req.Name); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/kv-drop-database", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, Name string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.KVDropDatabase(req.ConnID, req.Name); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/kv-create-container", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, DB, Container string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.KVCreateContainer(req.ConnID, req.DB, req.Container); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/kv-drop-container", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, DB, Container string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.KVDropContainer(req.ConnID, req.DB, req.Container); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/ddl-api/kv-backup", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		script, err := a.KVBackup(q.Get("connId"), q.Get("db"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]string{"script": script})
+	})
+	mux.HandleFunc("/ddl-api/kv-restore", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, DB, Script string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.KVRestore(req.ConnID, req.DB, req.Script); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+
+	// ── Observability: explain / stats / sessions / users ───────────────
+	mux.HandleFunc("/obs-api/explain", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ConnID, DB, Query string
+			Analyze           bool
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		result, err := a.DbExplain(req.ConnID, req.DB, req.Query, req.Analyze)
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, result)
+	})
+	mux.HandleFunc("/obs-api/stats", func(w http.ResponseWriter, r *http.Request) {
+		stats, err := a.DbStats(r.URL.Query().Get("connId"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, stats)
+	})
+	mux.HandleFunc("/obs-api/sessions", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			sessions, err := a.DbListSessions(r.URL.Query().Get("connId"))
+			if err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			jsonOK(w, sessions)
+		case http.MethodDelete:
+			if err := a.DbKillSession(r.URL.Query().Get("connId"), r.URL.Query().Get("id")); err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			jsonOK(w, map[string]bool{"ok": true})
+		default:
+			jsonErr(w, fmt.Errorf("method not allowed"), 405)
+		}
+	})
+	mux.HandleFunc("/obs-api/users", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			users, err := a.DbListUsers(r.URL.Query().Get("connId"))
+			if err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			jsonOK(w, users)
+		case http.MethodPost:
+			var req struct{ ConnID, Username, Password string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			if err := a.DbCreateUser(req.ConnID, req.Username, req.Password); err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			jsonOK(w, map[string]bool{"ok": true})
+		case http.MethodDelete:
+			if err := a.DbDropUser(r.URL.Query().Get("connId"), r.URL.Query().Get("username")); err != nil {
+				jsonErr(w, err, 400)
+				return
+			}
+			jsonOK(w, map[string]bool{"ok": true})
+		default:
+			jsonErr(w, fmt.Errorf("method not allowed"), 405)
+		}
+	})
+	mux.HandleFunc("/obs-api/grants", func(w http.ResponseWriter, r *http.Request) {
+		grants, err := a.DbListGrants(r.URL.Query().Get("connId"), r.URL.Query().Get("username"))
+		if err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, grants)
+	})
+	mux.HandleFunc("/obs-api/grant", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, Username, Privilege, DB, Schema, Table string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.DbGrantPrivilege(req.ConnID, req.Username, req.Privilege, req.DB, req.Schema, req.Table); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("/obs-api/revoke", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ConnID, Username, Privilege, DB, Schema, Table string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		if err := a.DbRevokePrivilege(req.ConnID, req.Username, req.Privilege, req.DB, req.Schema, req.Table); err != nil {
+			jsonErr(w, err, 400)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+
 	return mux, nil
 }
 

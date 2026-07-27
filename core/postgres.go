@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -226,6 +228,21 @@ func (d *PostgresDriver) Query(ctx context.Context, database, query string) Quer
 					row[i] = string(t)
 				case time.Time:
 					row[i] = t.Format(time.RFC3339)
+				case [16]byte:
+					// pgx's default type map decodes a `uuid` column into a
+					// raw 16-byte array rather than a string — without this
+					// case it falls through to "%v", printing as a literal
+					// "[1 171 69 ...]" byte list instead of a UUID.
+					row[i] = formatUUID(t)
+				case pgtype.Numeric:
+					// Likewise, `numeric`/`decimal` columns decode into this
+					// struct (Int *big.Int, Exp, NaN, ...) — "%v" printed its
+					// raw fields (e.g. "{1500000 -2 false finite true}")
+					// instead of "15000.00". Value() renders pgx's own
+					// canonical text encoding of the number.
+					if s, err := t.Value(); err == nil && s != nil {
+						row[i] = fmt.Sprintf("%v", s)
+					}
 				default:
 					row[i] = fmt.Sprintf("%v", t)
 				}
@@ -238,6 +255,347 @@ func (d *PostgresDriver) Query(ctx context.Context, database, query string) Quer
 	}
 	res.RowCount = len(res.Rows)
 	return res
+}
+
+func (d *PostgresDriver) CreateDatabase(ctx context.Context, name string) error {
+	pool, err := d.pool(ctx, "postgres")
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, "CREATE DATABASE "+quoteIdent(name))
+	return err
+}
+
+func (d *PostgresDriver) DropDatabase(ctx context.Context, name string) error {
+	pool, err := d.pool(ctx, "postgres")
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	if p, ok := d.pools[name]; ok {
+		p.Close()
+		delete(d.pools, name)
+	}
+	d.mu.Unlock()
+	_, err = pool.Exec(ctx, "DROP DATABASE "+quoteIdent(name))
+	return err
+}
+
+func (d *PostgresDriver) CreateSchema(ctx context.Context, database, schema string) error {
+	pool, err := d.pool(ctx, database)
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, "CREATE SCHEMA "+quoteIdent(schema))
+	return err
+}
+
+func (d *PostgresDriver) DropSchema(ctx context.Context, database, schema string) error {
+	pool, err := d.pool(ctx, database)
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, "DROP SCHEMA "+quoteIdent(schema)+" CASCADE")
+	return err
+}
+
+func (d *PostgresDriver) CreateTable(ctx context.Context, database, schema, table string, columns []ColumnDef) error {
+	if schema == "" {
+		schema = "public"
+	}
+	pool, err := d.pool(ctx, database)
+	if err != nil {
+		return err
+	}
+	stmt, err := buildCreateTableSQL(quoteIdent(schema)+"."+quoteIdent(table), columns, quoteIdent)
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, stmt)
+	return err
+}
+
+func (d *PostgresDriver) DropTable(ctx context.Context, database, schema, table string) error {
+	if schema == "" {
+		schema = "public"
+	}
+	pool, err := d.pool(ctx, database)
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, "DROP TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
+	return err
+}
+
+func (d *PostgresDriver) BackupTable(ctx context.Context, database, schema, table string) (string, error) {
+	if schema == "" {
+		schema = "public"
+	}
+	cols, err := d.GetColumns(ctx, database, schema, table)
+	if err != nil {
+		return "", err
+	}
+	colDefs := make([]ColumnDef, len(cols))
+	for i, c := range cols {
+		colDefs[i] = ColumnDef{Name: c.Name, Type: c.DataType, Nullable: c.Nullable, PrimaryKey: c.Key == "PK", Default: c.Default}
+	}
+	ref := quoteIdent(schema) + "." + quoteIdent(table)
+	createStmt, err := buildCreateTableSQL(ref, colDefs, quoteIdent)
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	sb.WriteString(createStmt)
+	sb.WriteString(";\n\n")
+
+	result := d.Query(ctx, database, "SELECT * FROM "+ref)
+	if result.Error != "" {
+		return "", fmt.Errorf("%s", result.Error)
+	}
+	colNames := make([]string, len(cols))
+	for i, c := range cols {
+		colNames[i] = quoteIdent(c.Name)
+	}
+	for _, row := range result.Rows {
+		vals := make([]string, len(row))
+		for i, v := range row {
+			vals[i] = sqlStringLiteral(v)
+		}
+		sb.WriteString(fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s);\n", ref, strings.Join(colNames, ", "), strings.Join(vals, ", ")))
+	}
+	return sb.String(), nil
+}
+
+func (d *PostgresDriver) Capabilities() Capabilities {
+	return Capabilities{
+		CreateDatabase: true, DropDatabase: true,
+		CreateSchema: true, DropSchema: true,
+		CreateTable: true, DropTable: true,
+		Backup: true, Restore: true,
+	}
+}
+
+// Explain implements Explainer.
+func (d *PostgresDriver) Explain(ctx context.Context, database, query string, analyze bool) (QueryResult, error) {
+	prefix := "EXPLAIN "
+	if analyze {
+		prefix = "EXPLAIN (ANALYZE, FORMAT TEXT) "
+	}
+	result := d.Query(ctx, database, prefix+query)
+	if result.Error != "" {
+		return QueryResult{}, fmt.Errorf("%s", result.Error)
+	}
+	return result, nil
+}
+
+// Stats implements StatsProvider — a snapshot of pg_stat_database (scoped
+// to the given database) plus a server-wide connection count.
+func (d *PostgresDriver) Stats(ctx context.Context) (EngineStats, error) {
+	pool, err := d.pool(ctx, "postgres")
+	if err != nil {
+		return EngineStats{}, err
+	}
+	var numBackends, xactCommit, xactRollback, blksHit, blksRead, tempFiles int64
+	var dbSize int64
+	row := pool.QueryRow(ctx, `
+		SELECT numbackends, xact_commit, xact_rollback, blks_hit, blks_read, temp_files,
+		       pg_database_size(datname)
+		FROM pg_stat_database WHERE datname = current_database()`)
+	_ = row.Scan(&numBackends, &xactCommit, &xactRollback, &blksHit, &blksRead, &tempFiles, &dbSize)
+
+	var totalConns int64
+	_ = pool.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity").Scan(&totalConns)
+
+	hitRatio := 0.0
+	if blksHit+blksRead > 0 {
+		hitRatio = float64(blksHit) / float64(blksHit+blksRead) * 100
+	}
+
+	return EngineStats{Metrics: []StatMetric{
+		{Label: "Conexiones activas (servidor)", Value: float64(totalConns), Unit: "count"},
+		{Label: "Conexiones a esta BD", Value: float64(numBackends), Unit: "count"},
+		{Label: "Tamaño de la BD", Value: float64(dbSize) / (1024 * 1024), Unit: "MB"},
+		{Label: "Cache hit ratio", Value: hitRatio, Unit: "%"},
+		{Label: "Commits", Value: float64(xactCommit), Unit: "count"},
+		{Label: "Rollbacks", Value: float64(xactRollback), Unit: "count"},
+		{Label: "Archivos temporales", Value: float64(tempFiles), Unit: "count"},
+	}}, nil
+}
+
+// ListSessions implements SessionManager via pg_stat_activity.
+func (d *PostgresDriver) ListSessions(ctx context.Context) ([]SessionInfo, error) {
+	pool, err := d.pool(ctx, "postgres")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT pid::text, COALESCE(usename,''), COALESCE(client_addr::text,''),
+		       COALESCE(datname,''), COALESCE(state,''), COALESCE(query,''),
+		       COALESCE(EXTRACT(EPOCH FROM (clock_timestamp() - query_start)) * 1000, 0)
+		FROM pg_stat_activity
+		WHERE pid <> pg_backend_pid()
+		ORDER BY query_start DESC NULLS LAST`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionInfo
+	for rows.Next() {
+		var s SessionInfo
+		var durationMs float64
+		if err := rows.Scan(&s.ID, &s.User, &s.Client, &s.Database, &s.State, &s.Query, &durationMs); err != nil {
+			return nil, err
+		}
+		s.DurationMs = int64(durationMs)
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// KillSession implements SessionManager via pg_terminate_backend.
+func (d *PostgresDriver) KillSession(ctx context.Context, id string) error {
+	pool, err := d.pool(ctx, "postgres")
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, "SELECT pg_terminate_backend($1::int)", id)
+	return err
+}
+
+// ListUsers implements UserManager via pg_roles.
+func (d *PostgresDriver) ListUsers(ctx context.Context) ([]UserInfo, error) {
+	pool, err := d.pool(ctx, "postgres")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT r.rolname, r.rolsuper,
+		       COALESCE(array_agg(m.rolname) FILTER (WHERE m.rolname IS NOT NULL), '{}')
+		FROM pg_roles r
+		LEFT JOIN pg_auth_members am ON am.member = r.oid
+		LEFT JOIN pg_roles m ON m.oid = am.roleid
+		WHERE r.rolname NOT LIKE 'pg\_%'
+		GROUP BY r.rolname, r.rolsuper
+		ORDER BY r.rolname`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserInfo
+	for rows.Next() {
+		var u UserInfo
+		if err := rows.Scan(&u.Name, &u.Superuser, &u.Roles); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// CreateUser implements UserManager via CREATE ROLE ... LOGIN.
+func (d *PostgresDriver) CreateUser(ctx context.Context, username, password string) error {
+	pool, err := d.pool(ctx, "postgres")
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, "CREATE ROLE "+quoteIdent(username)+" LOGIN PASSWORD "+sqlStringLiteral(password))
+	return err
+}
+
+// DropUser implements UserManager via DROP ROLE.
+func (d *PostgresDriver) DropUser(ctx context.Context, username string) error {
+	pool, err := d.pool(ctx, "postgres")
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, "DROP ROLE "+quoteIdent(username))
+	return err
+}
+
+// pgPrivilegeScope renders the ON-clause target for a GRANT/REVOKE. Table
+// privileges (SELECT/INSERT/UPDATE/DELETE/ALL on data) aren't valid on a
+// DATABASE object in Postgres — only CONNECT/CREATE/TEMPORARY are — so
+// "whole database" (schema == table == "") deliberately targets every table
+// in the "public" schema rather than the database object itself, since that
+// matches what a user picking "grant SELECT on this database" actually
+// means for the common single-schema case. Multi-schema databases need the
+// schema/table-scoped calls instead.
+func pgPrivilegeScope(database, schema, table string) string {
+	switch {
+	case table != "":
+		if schema == "" {
+			schema = "public"
+		}
+		return "TABLE " + quoteIdent(schema) + "." + quoteIdent(table)
+	default:
+		if schema == "" {
+			schema = "public"
+		}
+		return "ALL TABLES IN SCHEMA " + quoteIdent(schema)
+	}
+}
+
+// GrantPrivilege implements UserManager. Runs against database's own pool
+// (not the "postgres" maintenance connection) since schema/table grants are
+// database-local — connecting to the wrong database would silently grant on
+// that database's "public" schema instead of the one the caller asked for.
+func (d *PostgresDriver) GrantPrivilege(ctx context.Context, username, privilege, database, schema, table string) error {
+	pool, err := d.pool(ctx, database)
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, "GRANT "+privilege+" ON "+pgPrivilegeScope(database, schema, table)+" TO "+quoteIdent(username))
+	return err
+}
+
+// RevokePrivilege implements UserManager.
+func (d *PostgresDriver) RevokePrivilege(ctx context.Context, username, privilege, database, schema, table string) error {
+	pool, err := d.pool(ctx, database)
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, "REVOKE "+privilege+" ON "+pgPrivilegeScope(database, schema, table)+" FROM "+quoteIdent(username))
+	return err
+}
+
+// ListGrants implements PrivilegeLister: for each database, reports which of
+// the common table-data privileges the user holds on ANY table in it — an
+// aggregate presence check (via information_schema.role_table_grants), not
+// a per-table breakdown, matching the granularity the frontend's "which
+// databases does this user have access to" grid actually needs. Schema/
+// Table are left "" since this reports at database granularity.
+func (d *PostgresDriver) ListGrants(ctx context.Context, username string) ([]GrantInfo, error) {
+	databases, err := d.ListDatabases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []GrantInfo
+	for _, dbName := range databases {
+		pool, err := d.pool(ctx, dbName)
+		if err != nil {
+			continue // e.g. a database this connection can't reach — skip it, not fatal for the others
+		}
+		rows, err := pool.Query(ctx, `
+			SELECT DISTINCT privilege_type FROM information_schema.role_table_grants
+			WHERE grantee = $1`, username)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var priv string
+			if err := rows.Scan(&priv); err == nil {
+				out = append(out, GrantInfo{Database: dbName, Privilege: priv})
+			}
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+// formatUUID renders pgx's raw 16-byte uuid representation as the standard
+// 8-4-4-4-12 hyphenated hex string.
+func formatUUID(b [16]byte) string {
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 func (d *PostgresDriver) Close() error {

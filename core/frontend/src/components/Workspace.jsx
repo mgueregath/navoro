@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { FiPlay, FiSquare, FiLogOut } from 'react-icons/fi'
 import { TbDatabase, TbSchema, TbTable } from 'react-icons/tb'
 import { api } from '../api'
@@ -7,6 +8,7 @@ import { applyOrderBy, stripOrderBy } from '../sql'
 import QueryEditor from './QueryEditor'
 import ResultsPanel from './ResultsPanel'
 import NewTabModal from './NewTabModal'
+import UsersPanel from './UsersPanel'
 
 let nextTabId = 1
 
@@ -20,12 +22,21 @@ let nextTabId = 1
 // tab to any currently open connection, not just the one the Sidebar tree
 // currently has expanded.
 function newTab(conn, sql = '', tableCtx = null, db = '', schema = '') {
-  return { id: nextTabId++, label: null, conn, sql, tableCtx, db, schema, sortState: null, result: null, error: '', elapsedMs: null }
+  return { id: nextTabId++, kind: 'query', label: null, conn, sql, tableCtx, db, schema, sortState: null, result: null, error: '', elapsedMs: null }
+}
+
+// A "tool" tab hosts a full-panel engine tool (currently just user/permission
+// management) instead of a query editor — same tab bar, same conn-scoping,
+// but its content area renders a dedicated component. label is fixed since
+// there's no query text to derive one from, and there's always at most one
+// tool tab per (connId, tool) pair — see the pendingOpenTool effect below.
+function newToolTab(conn, tool, label) {
+  return { id: nextTabId++, kind: 'tool', tool, label, conn, sql: '', tableCtx: null, db: '', schema: '', sortState: null, result: null, error: '', elapsedMs: null }
 }
 
 const MAX_SCHEMA_TABLES = 60
 
-export default function Workspace({ workspace, pendingOpenTable, onDisconnect, openConnections, onConnectionClosed }) {
+export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool, onDisconnect, openConnections, onConnectionClosed, tabsPortalTarget }) {
   const { t } = useTranslation()
   const primaryConn = { connId: workspace.connId, dbType: workspace.dbType, label: workspace.label }
   const [databases, setDatabases] = useState([])
@@ -35,8 +46,21 @@ export default function Workspace({ workspace, pendingOpenTable, onDisconnect, o
   const [editCols, setEditCols] = useState(null)
   const [schemaCompletion, setSchemaCompletion] = useState({})
   const [showNewTab, setShowNewTab] = useState(false)
+  const [capabilities, setCapabilities] = useState(null)
   const lastOpenedTable = useRef(null)
+  const lastOpenedTool = useRef(null)
   const abortRef = useRef(null)
+
+  const TOOL_LABELS = { users: t('sidebar.usersAndPermissions') }
+
+  useEffect(() => {
+    if (!primaryConn.connId) return
+    api
+      .capabilities(primaryConn.connId)
+      .then(setCapabilities)
+      .catch(() => setCapabilities(null))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [primaryConn.connId])
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || null
 
@@ -73,6 +97,27 @@ export default function Workspace({ workspace, pendingOpenTable, onDisconnect, o
     run(tab)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingOpenTable])
+
+  // Opens (or switches to, if already open) a full-panel tool tab — e.g.
+  // "Usuarios y permisos" from the Sidebar's connection menu — scoped to
+  // this Workspace's primary connection, same dedupe pattern as
+  // pendingOpenTable above.
+  useEffect(() => {
+    if (!pendingOpenTool || pendingOpenTool === lastOpenedTool.current) return
+    lastOpenedTool.current = pendingOpenTool
+    const { tool } = pendingOpenTool
+
+    const existing = tabs.find((t) => t.conn.connId === primaryConn.connId && t.kind === 'tool' && t.tool === tool)
+    if (existing) {
+      setActiveTabId(existing.id)
+      return
+    }
+
+    const tab = newToolTab(primaryConn, tool, TOOL_LABELS[tool] || tool)
+    setTabs((t) => [...t, tab])
+    setActiveTabId(tab.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingOpenTool])
 
   // Best-effort schema map for the SQL editor's autocomplete: table names,
   // plus their columns fetched in parallel, capped so a huge database
@@ -182,6 +227,26 @@ export default function Workspace({ workspace, pendingOpenTable, onDisconnect, o
 
   const stopQuery = () => abortRef.current?.abort()
 
+  const explain = async (analyze) => {
+    const tab = activeTab
+    if (!tab || !tab.sql.trim()) return
+    setRunning(true)
+    const started = performance.now()
+    try {
+      const result = await api.explain(tab.conn.connId, tab.db, tab.sql, analyze)
+      const elapsedMs = Math.round(performance.now() - started)
+      if (result.error) {
+        updateTab(tab.id, { result: null, error: result.error, elapsedMs })
+      } else {
+        updateTab(tab.id, { result, error: '', elapsedMs })
+      }
+    } catch (e) {
+      updateTab(tab.id, { result: null, error: String(e.message || e), elapsedMs: null })
+    } finally {
+      setRunning(false)
+    }
+  }
+
   // Clicking a results-grid header rewrites the active tab's query instead
   // of reordering rows in memory — the query is often LIMIT-capped, so an
   // in-memory sort would only reorder whichever rows happened to come
@@ -228,31 +293,40 @@ export default function Workspace({ workspace, pendingOpenTable, onDisconnect, o
     if (remaining.length === 0) onDisconnect?.()
   }
 
+  const tabsBar = (
+    <div className="query-tabs">
+      {tabs.map((tab) => (
+        <div key={tab.id} className={`query-tab${tab.id === activeTabId ? ' on' : ''}`} onClick={() => setActiveTabId(tab.id)}>
+          {tab.label || t('workspace.queryTabLabel', { n: tab.id })}
+          <span
+            className="query-tab-close"
+            onClick={(e) => {
+              e.stopPropagation()
+              closeTab(tab.id)
+            }}
+          >
+            ×
+          </span>
+        </div>
+      ))}
+      <button className="query-tab-add" onClick={() => setShowNewTab(true)}>
+        +
+      </button>
+    </div>
+  )
+
   return (
     <div className="workspace">
-      <div className="query-tabs">
-        {tabs.map((tab) => (
-          <div key={tab.id} className={`query-tab${tab.id === activeTabId ? ' on' : ''}`} onClick={() => setActiveTabId(tab.id)}>
-            {tab.label || t('workspace.queryTabLabel', { n: tab.id })}
-            <span
-              className="query-tab-close"
-              onClick={(e) => {
-                e.stopPropagation()
-                closeTab(tab.id)
-              }}
-            >
-              ×
-            </span>
-          </div>
-        ))}
-        <button className="query-tab-add" onClick={() => setShowNewTab(true)}>
-          +
-        </button>
-      </div>
+      {/* Rendered into the app-wide title bar (see App.jsx) when it's ready,
+          so tabs sit next to the logo instead of taking their own row —
+          falls back to this normal spot until that portal target mounts. */}
+      {tabsPortalTarget ? createPortal(tabsBar, tabsPortalTarget) : tabsBar}
 
       {!activeTab && <div className="empty-hint" style={{ margin: 'auto' }}>{t('workspace.noTabsHint')}</div>}
 
-      {activeTab && (
+      {activeTab?.kind === 'tool' && activeTab.tool === 'users' && <UsersPanel connId={activeTab.conn.connId} />}
+
+      {activeTab?.kind === 'query' && (
         <>
           <div className="query-toolbar">
             {activeTab.tableCtx ? (
@@ -289,6 +363,17 @@ export default function Workspace({ workspace, pendingOpenTable, onDisconnect, o
               <button className="btn btn-primary btn-icon btn-sm" onClick={() => run()}>
                 <FiPlay size={11} /> {t('topBar.run')}
               </button>
+            )}
+
+            {!running && capabilities?.explain && (
+              <>
+                <button className="btn btn-icon btn-sm" disabled={!activeTab?.sql.trim()} onClick={() => explain(false)}>
+                  {t('topBar.explain')}
+                </button>
+                <button className="btn btn-icon btn-sm" disabled={!activeTab?.sql.trim()} onClick={() => explain(true)}>
+                  {t('topBar.explainAnalyze')}
+                </button>
+              </>
             )}
 
             {onDisconnect && (

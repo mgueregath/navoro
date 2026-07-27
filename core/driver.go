@@ -40,6 +40,22 @@ type Driver interface {
 	GetForeignKeys(ctx context.Context, database, schema, table string) ([]ForeignKey, error)
 	Query(ctx context.Context, database, query string) QueryResult
 	Close() error
+
+	// CreateDatabase/DropDatabase/CreateSchema/DropSchema/CreateTable/
+	// DropTable/BackupTable back the DDL/backup surface (core/ddl.go). Each
+	// returns ErrUnsupported when the engine has no equivalent concept
+	// (e.g. CreateSchema on MySQL, where schema IS the database) instead of
+	// simulating a behavior the engine doesn't actually have. Capabilities
+	// reports which of these are implemented so the frontend can show only
+	// what applies to the connected engine.
+	CreateDatabase(ctx context.Context, name string) error
+	DropDatabase(ctx context.Context, name string) error
+	CreateSchema(ctx context.Context, database, schema string) error
+	DropSchema(ctx context.Context, database, schema string) error
+	CreateTable(ctx context.Context, database, schema, table string, columns []ColumnDef) error
+	DropTable(ctx context.Context, database, schema, table string) error
+	BackupTable(ctx context.Context, database, schema, table string) (string, error)
+	Capabilities() Capabilities
 }
 
 // NetDriverFactory constructs and connects a Driver for a network-based

@@ -8,6 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -190,6 +193,170 @@ func (d *InfluxDB3Driver) Query(ctx context.Context, database, query string) Que
 	res.RowCount = len(res.Rows)
 	return res
 }
+
+// CreateDatabase creates a database via the InfluxDB3 configure API.
+func (d *InfluxDB3Driver) CreateDatabase(ctx context.Context, name string) error {
+	_, err := d.doJSON(ctx, http.MethodPost, "/api/v3/configure/database", map[string]string{"db": name})
+	return err
+}
+
+// DropDatabase deletes a database via the InfluxDB3 configure API.
+func (d *InfluxDB3Driver) DropDatabase(ctx context.Context, name string) error {
+	_, err := d.doJSON(ctx, http.MethodDelete, "/api/v3/configure/database?db="+url.QueryEscape(name), nil)
+	return err
+}
+
+// CreateSchema/DropSchema: schema is fixed to "iox" for this engine.
+func (d *InfluxDB3Driver) CreateSchema(ctx context.Context, database, schema string) error {
+	return ErrUnsupported
+}
+
+func (d *InfluxDB3Driver) DropSchema(ctx context.Context, database, schema string) error {
+	return ErrUnsupported
+}
+
+// CreateTable/DropTable: like InfluxDB2, InfluxDB3 tables (measurements) have
+// no DDL — they're created implicitly on first write via the line-protocol
+// ingest API, not through SQL.
+func (d *InfluxDB3Driver) CreateTable(ctx context.Context, database, schema, table string, columns []ColumnDef) error {
+	return ErrUnsupported
+}
+
+func (d *InfluxDB3Driver) DropTable(ctx context.Context, database, schema, table string) error {
+	return ErrUnsupported
+}
+
+// BackupTable: unlike InfluxDB2, InfluxDB3 does speak real SQL over HTTP
+// (DataFusion), so SELECT * + rendering INSERT statements the way postgres.go
+// does would parse fine — but InfluxDB3 has no SQL INSERT/write endpoint at
+// all (writes only happen via the separate /api/v2/write line-protocol
+// ingest API), so a script of "INSERT INTO ... VALUES ..." replayed through
+// Query would fail on every statement. Rather than produce a backup Restore
+// can't actually replay, report this engine as non-backupable.
+func (d *InfluxDB3Driver) BackupTable(ctx context.Context, database, schema, table string) (string, error) {
+	return "", ErrUnsupported
+}
+
+func (d *InfluxDB3Driver) Capabilities() Capabilities {
+	return Capabilities{
+		CreateDatabase: true, DropDatabase: true,
+		CreateSchema: false, DropSchema: false,
+		CreateTable: false, DropTable: false,
+		Backup: false, Restore: false,
+	}
+}
+
+// Explain implements Explainer. InfluxDB3's SQL layer (Apache DataFusion)
+// supports real EXPLAIN/EXPLAIN ANALYZE, so this reuses the exact same
+// SQL-over-HTTP path as Query — no separate plan-format handling needed.
+func (d *InfluxDB3Driver) Explain(ctx context.Context, database, query string, analyze bool) (QueryResult, error) {
+	prefix := "EXPLAIN "
+	if analyze {
+		prefix = "EXPLAIN ANALYZE "
+	}
+	result := d.Query(ctx, database, prefix+query)
+	if result.Error != "" {
+		return QueryResult{}, fmt.Errorf("%s", result.Error)
+	}
+	return result, nil
+}
+
+// doText issues a request and returns the raw response body instead of
+// parsing it as a JSON array of rows — /health and /metrics don't share the
+// query/configure endpoints' {db, q} row shape doJSON expects.
+func (d *InfluxDB3Driver) doText(ctx context.Context, path string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+path, nil)
+	if err != nil {
+		return "", err
+	}
+	if d.token != "" {
+		req.Header.Set("Authorization", "Bearer "+d.token)
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("influxdb3: %s: %s", resp.Status, string(data))
+	}
+	return string(data), nil
+}
+
+// prometheusMetricValue does a minimal scan of Prometheus-format exposition
+// text for a single sample of the given metric name (first match, no label
+// matching) — enough to pull a couple of numeric gauges out of /metrics
+// without pulling in a full Prometheus parsing library for it.
+func prometheusMetricValue(text, metric string) (float64, bool) {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, metric) {
+			continue
+		}
+		rest := strings.TrimPrefix(line, metric)
+		if rest != "" && rest[0] != ' ' && rest[0] != '{' {
+			continue // matched a longer metric name sharing this prefix
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		if v, err := strconv.ParseFloat(fields[len(fields)-1], 64); err == nil {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+// Stats implements StatsProvider. /health reports basic server liveness;
+// /metrics (Prometheus exposition format, exposed by both InfluxDB3 Core and
+// Enterprise) is scanned for a couple of standard Go-runtime gauges to give
+// a sense of process uptime/memory without needing a real admin API.
+func (d *InfluxDB3Driver) Stats(ctx context.Context) (EngineStats, error) {
+	var metrics []StatMetric
+
+	if body, err := d.doText(ctx, "/health"); err == nil {
+		var health map[string]any
+		if json.Unmarshal([]byte(body), &health) == nil {
+			healthy := 0.0
+			if s, _ := health["status"].(string); s == "pass" || s == "ok" || s == "healthy" {
+				healthy = 1.0
+			}
+			metrics = append(metrics, StatMetric{Label: "Servidor saludable", Value: healthy, Unit: "bool"})
+		}
+	}
+
+	if body, err := d.doText(ctx, "/metrics"); err == nil {
+		if start, ok := prometheusMetricValue(body, "process_start_time_seconds"); ok {
+			metrics = append(metrics, StatMetric{
+				Label: "Tiempo activo (uptime)",
+				Value: time.Since(time.Unix(int64(start), 0)).Seconds(),
+				Unit:  "s",
+			})
+		}
+		if mem, ok := prometheusMetricValue(body, "process_resident_memory_bytes"); ok {
+			metrics = append(metrics, StatMetric{Label: "Memoria residente", Value: mem / (1024 * 1024), Unit: "MB"})
+		}
+	}
+
+	if len(metrics) == 0 {
+		return EngineStats{}, fmt.Errorf("influxdb3: /health y /metrics no respondieron")
+	}
+	return EngineStats{Metrics: metrics}, nil
+}
+
+// SessionManager/UserManager are intentionally NOT implemented: InfluxDB3
+// OSS (Core and Enterprise builds) authenticates with a single admin API
+// token rather than a multi-user/session model — there's no per-session
+// process list or user-account API here comparable to Postgres's
+// pg_stat_activity/pg_roles for this adapter to surface.
 
 func (d *InfluxDB3Driver) Close() error {
 	d.client.CloseIdleConnections()

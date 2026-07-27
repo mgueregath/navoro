@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 
 	mssql "github.com/microsoft/go-mssqldb"
@@ -203,6 +204,347 @@ func (d *SQLServerDriver) Query(ctx context.Context, database, query string) Que
 		return QueryResult{Error: err.Error()}
 	}
 	return execSQL(ctx, db, query)
+}
+
+// sqlServerQuote quotes an identifier SQL Server bracket-style, since the
+// shared quoteIdent/backtickIdent helpers only cover double-quote and
+// backtick dialects.
+func sqlServerQuote(s string) string {
+	return "[" + strings.ReplaceAll(s, "]", "]]") + "]"
+}
+
+func (d *SQLServerDriver) CreateDatabase(ctx context.Context, name string) error {
+	db, err := d.db("")
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "CREATE DATABASE "+sqlServerQuote(name))
+	return err
+}
+
+func (d *SQLServerDriver) DropDatabase(ctx context.Context, name string) error {
+	db, err := d.db("")
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	if conn, ok := d.dbs[name]; ok {
+		conn.Close()
+		delete(d.dbs, name)
+	}
+	d.mu.Unlock()
+	_, err = db.ExecContext(ctx, "DROP DATABASE "+sqlServerQuote(name))
+	return err
+}
+
+func (d *SQLServerDriver) CreateSchema(ctx context.Context, database, schema string) error {
+	db, err := d.db(database)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "CREATE SCHEMA "+sqlServerQuote(schema))
+	return err
+}
+
+// DropSchema lets SQL Server's own error surface when the schema isn't
+// empty — SQL Server has no CASCADE for schemas, so we don't add
+// destructive workaround logic to force it through.
+func (d *SQLServerDriver) DropSchema(ctx context.Context, database, schema string) error {
+	db, err := d.db(database)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "DROP SCHEMA "+sqlServerQuote(schema))
+	return err
+}
+
+func (d *SQLServerDriver) CreateTable(ctx context.Context, database, schema, table string, columns []ColumnDef) error {
+	if schema == "" {
+		schema = "dbo"
+	}
+	db, err := d.db(database)
+	if err != nil {
+		return err
+	}
+	stmt, err := buildCreateTableSQL(sqlServerQuote(schema)+"."+sqlServerQuote(table), columns, sqlServerQuote)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, stmt)
+	return err
+}
+
+func (d *SQLServerDriver) DropTable(ctx context.Context, database, schema, table string) error {
+	if schema == "" {
+		schema = "dbo"
+	}
+	db, err := d.db(database)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "DROP TABLE "+sqlServerQuote(schema)+"."+sqlServerQuote(table))
+	return err
+}
+
+func (d *SQLServerDriver) BackupTable(ctx context.Context, database, schema, table string) (string, error) {
+	if schema == "" {
+		schema = "dbo"
+	}
+	cols, err := d.GetColumns(ctx, database, schema, table)
+	if err != nil {
+		return "", err
+	}
+	colDefs := make([]ColumnDef, len(cols))
+	for i, c := range cols {
+		colDefs[i] = ColumnDef{Name: c.Name, Type: c.DataType, Nullable: c.Nullable, PrimaryKey: c.Key == "PK", Default: c.Default}
+	}
+	ref := sqlServerQuote(schema) + "." + sqlServerQuote(table)
+	createStmt, err := buildCreateTableSQL(ref, colDefs, sqlServerQuote)
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	sb.WriteString(createStmt)
+	sb.WriteString(";\n\n")
+
+	result := d.Query(ctx, database, "SELECT * FROM "+ref)
+	if result.Error != "" {
+		return "", fmt.Errorf("%s", result.Error)
+	}
+	colNames := make([]string, len(cols))
+	for i, c := range cols {
+		colNames[i] = sqlServerQuote(c.Name)
+	}
+	for _, row := range result.Rows {
+		vals := make([]string, len(row))
+		for i, v := range row {
+			vals[i] = sqlStringLiteral(v)
+		}
+		sb.WriteString(fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s);\n", ref, strings.Join(colNames, ", "), strings.Join(vals, ", ")))
+	}
+	return sb.String(), nil
+}
+
+func (d *SQLServerDriver) Capabilities() Capabilities {
+	return Capabilities{
+		CreateDatabase: true, DropDatabase: true,
+		CreateSchema: true, DropSchema: true,
+		CreateTable: true, DropTable: true,
+		Backup: true, Restore: true,
+	}
+}
+
+// Explain implements Explainer. SQL Server's real plan capture
+// (SET SHOWPLAN_XML ON) must run in the SAME session as the statement and
+// must NOT actually execute it — this needs a single reserved *sql.Conn
+// rather than the pool-style ad hoc connections Query() uses, so it's
+// implemented directly against one connection pulled from the database's
+// pool and returned immediately after.
+func (d *SQLServerDriver) Explain(ctx context.Context, database, query string, analyze bool) (QueryResult, error) {
+	db, err := d.db(database)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	defer conn.Close()
+
+	// analyze (SET STATISTICS XML ON, which runs the query for real and
+	// reports actual row counts/timings) uses the exact same single-
+	// connection sequencing as the static plan below — just a different
+	// SET pragma — so both variants are handled here.
+	setStmt := "SET SHOWPLAN_XML ON"
+	if analyze {
+		setStmt = "SET STATISTICS XML ON"
+	}
+	if _, err := conn.ExecContext(ctx, setStmt); err != nil {
+		return QueryResult{}, err
+	}
+	defer conn.ExecContext(ctx, strings.Replace(setStmt, "ON", "OFF", 1))
+
+	rows, err := conn.QueryContext(ctx, query)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	defer rows.Close()
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return QueryResult{}, err
+	}
+	var res QueryResult
+	res.Columns = cols
+	raw := make([]sql.RawBytes, len(cols))
+	dest := make([]interface{}, len(cols))
+	for i := range raw {
+		dest[i] = &raw[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			break
+		}
+		row := make([]string, len(cols))
+		for i, v := range raw {
+			row[i] = string(v)
+		}
+		res.Rows = append(res.Rows, row)
+	}
+	if err := rows.Err(); err != nil {
+		return QueryResult{}, err
+	}
+	res.RowCount = len(res.Rows)
+	return res, nil
+}
+
+// Stats implements StatsProvider via sys.dm_exec_sessions/sys.databases/
+// sys.master_files.
+func (d *SQLServerDriver) Stats(ctx context.Context) (EngineStats, error) {
+	db, err := d.db("")
+	if err != nil {
+		return EngineStats{}, err
+	}
+	var activeSessions, totalDBs int64
+	_ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE is_user_process = 1").Scan(&activeSessions)
+	_ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sys.databases").Scan(&totalDBs)
+
+	var totalSizeMB float64
+	_ = db.QueryRowContext(ctx, "SELECT SUM(size) * 8.0 / 1024 FROM sys.master_files").Scan(&totalSizeMB)
+
+	return EngineStats{Metrics: []StatMetric{
+		{Label: "Sesiones de usuario activas", Value: float64(activeSessions), Unit: "count"},
+		{Label: "Bases de datos", Value: float64(totalDBs), Unit: "count"},
+		{Label: "Tamaño total de archivos", Value: totalSizeMB, Unit: "MB"},
+	}}, nil
+}
+
+// ListSessions implements SessionManager via sys.dm_exec_sessions joined to
+// sys.dm_exec_requests (running query) and sys.dm_exec_sql_text (query text).
+func (d *SQLServerDriver) ListSessions(ctx context.Context) ([]SessionInfo, error) {
+	db, err := d.db("")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT s.session_id, COALESCE(s.login_name,''), COALESCE(s.host_name,''),
+		       COALESCE(DB_NAME(s.database_id),''), COALESCE(s.status,''),
+		       COALESCE(t.text,''), COALESCE(r.total_elapsed_time, 0)
+		FROM sys.dm_exec_sessions s
+		LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id
+		OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t
+		WHERE s.is_user_process = 1
+		ORDER BY s.session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionInfo
+	for rows.Next() {
+		var s SessionInfo
+		var sessionID int64
+		if err := rows.Scan(&sessionID, &s.User, &s.Client, &s.Database, &s.State, &s.Query, &s.DurationMs); err != nil {
+			return nil, err
+		}
+		s.ID = fmt.Sprintf("%d", sessionID)
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// KillSession implements SessionManager via KILL <session_id>.
+func (d *SQLServerDriver) KillSession(ctx context.Context, id string) error {
+	db, err := d.db("")
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "KILL "+id)
+	return err
+}
+
+// ListUsers implements UserManager via sys.server_principals/sys.sql_logins.
+func (d *SQLServerDriver) ListUsers(ctx context.Context) ([]UserInfo, error) {
+	db, err := d.db("")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT sp.name, CASE WHEN IS_SRVROLEMEMBER('sysadmin', sp.name) = 1 THEN 1 ELSE 0 END
+		FROM sys.server_principals sp
+		JOIN sys.sql_logins sl ON sl.principal_id = sp.principal_id
+		ORDER BY sp.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserInfo
+	for rows.Next() {
+		var u UserInfo
+		var superuser int
+		if err := rows.Scan(&u.Name, &superuser); err != nil {
+			return nil, err
+		}
+		u.Superuser = superuser == 1
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// CreateUser implements UserManager via CREATE LOGIN ... WITH PASSWORD.
+func (d *SQLServerDriver) CreateUser(ctx context.Context, username, password string) error {
+	db, err := d.db("")
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "CREATE LOGIN "+sqlServerQuote(username)+" WITH PASSWORD = "+sqlStringLiteral(password))
+	return err
+}
+
+// DropUser implements UserManager via DROP LOGIN.
+func (d *SQLServerDriver) DropUser(ctx context.Context, username string) error {
+	db, err := d.db("")
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "DROP LOGIN "+sqlServerQuote(username))
+	return err
+}
+
+// sqlServerPrivilegeScope renders the ON-clause target for a GRANT/REVOKE.
+func sqlServerPrivilegeScope(database, schema, table string) string {
+	switch {
+	case table != "":
+		if schema == "" {
+			schema = "dbo"
+		}
+		return "ON OBJECT::" + sqlServerQuote(schema) + "." + sqlServerQuote(table) + " "
+	case schema != "":
+		return "ON SCHEMA::" + sqlServerQuote(schema) + " "
+	default:
+		return ""
+	}
+}
+
+// GrantPrivilege implements UserManager. Table/schema-scoped grants target
+// the object/schema; a database-only scope grants a database-level
+// permission with no ON clause.
+func (d *SQLServerDriver) GrantPrivilege(ctx context.Context, username, privilege, database, schema, table string) error {
+	db, err := d.db(database)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "GRANT "+privilege+" "+sqlServerPrivilegeScope(database, schema, table)+"TO "+sqlServerQuote(username))
+	return err
+}
+
+// RevokePrivilege implements UserManager.
+func (d *SQLServerDriver) RevokePrivilege(ctx context.Context, username, privilege, database, schema, table string) error {
+	db, err := d.db(database)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "REVOKE "+privilege+" "+sqlServerPrivilegeScope(database, schema, table)+"FROM "+sqlServerQuote(username))
+	return err
 }
 
 func (d *SQLServerDriver) Close() error {

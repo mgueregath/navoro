@@ -15,6 +15,9 @@ export default defineConfig({
       '/vault-api': API_PROXY_TARGET,
       '/connections-api': API_PROXY_TARGET,
       '/db-api': API_PROXY_TARGET,
+      '/kv-api': API_PROXY_TARGET,
+      '/ddl-api': API_PROXY_TARGET,
+      '/obs-api': API_PROXY_TARGET,
     },
   },
 })

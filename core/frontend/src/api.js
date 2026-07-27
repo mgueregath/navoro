@@ -13,6 +13,12 @@ const config = readConfig()
 export const STANDALONE = !config.session
 const API_BASE = config.apiBase || ''
 
+// Only macOS's native window chrome overlays traffic-light buttons on top
+// of the web content (see main.go's FullSizeContent) — Sidebar.jsx uses
+// this to reserve space for them instead of letting the brand logo render
+// underneath.
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPod|iPad/.test(navigator.userAgent || navigator.platform || '')
+
 // Mirrors core/manager.go's NormalizeDbType — keep both in sync when adding
 // an engine. Free-form strings (from saved connections or the old
 // PLACEHOLDER_DBTYPE embedded mode) map to a canonical driver name.
@@ -171,6 +177,58 @@ export const api = {
     request('/kv-api/value', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Key: key, Value: value }) }),
   kvDeleteKey: (connId, db, key) =>
     request('/kv-api/value', { method: 'DELETE', body: JSON.stringify({ ConnID: connId, DB: db, Key: key }) }),
+
+  // ddl / backup-restore (relational + KV)
+  capabilities: (connId) => request(`/ddl-api/capabilities?connId=${encodeURIComponent(connId)}`),
+  createDatabase: (connId, name) => request('/ddl-api/create-database', { method: 'POST', body: JSON.stringify({ ConnID: connId, Name: name }) }),
+  dropDatabase: (connId, name) => request('/ddl-api/drop-database', { method: 'POST', body: JSON.stringify({ ConnID: connId, Name: name }) }),
+  createSchema: (connId, db, schema) =>
+    request('/ddl-api/create-schema', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Schema: schema }) }),
+  dropSchema: (connId, db, schema) =>
+    request('/ddl-api/drop-schema', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Schema: schema }) }),
+  createTable: (connId, db, schema, table, columns) =>
+    request('/ddl-api/create-table', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Schema: schema, Table: table, Columns: columns }) }),
+  dropTable: (connId, db, schema, table) =>
+    request('/ddl-api/drop-table', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Schema: schema, Table: table }) }),
+  backup: (connId, db, schema, table, scope) =>
+    request(
+      `/ddl-api/backup?connId=${encodeURIComponent(connId)}&db=${encodeURIComponent(db)}&schema=${encodeURIComponent(schema || '')}&table=${encodeURIComponent(table || '')}&scope=${encodeURIComponent(scope)}`,
+    ),
+  restore: (connId, db, script) => request('/ddl-api/restore', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Script: script }) }),
+
+  // ddl / backup-restore (KV engines)
+  kvCreateDatabase: (connId, name) => request('/ddl-api/kv-create-database', { method: 'POST', body: JSON.stringify({ ConnID: connId, Name: name }) }),
+  kvDropDatabase: (connId, name) => request('/ddl-api/kv-drop-database', { method: 'POST', body: JSON.stringify({ ConnID: connId, Name: name }) }),
+  kvCreateContainer: (connId, db, container) =>
+    request('/ddl-api/kv-create-container', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Container: container }) }),
+  kvDropContainer: (connId, db, container) =>
+    request('/ddl-api/kv-drop-container', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Container: container }) }),
+  kvBackup: (connId, db) => request(`/ddl-api/kv-backup?connId=${encodeURIComponent(connId)}&db=${encodeURIComponent(db)}`),
+  kvRestore: (connId, db, script) => request('/ddl-api/kv-restore', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Script: script }) }),
+
+  // observability: explain / stats / sessions / users
+  explain: (connId, db, query, analyze) =>
+    request('/obs-api/explain', { method: 'POST', body: JSON.stringify({ ConnID: connId, DB: db, Query: query, Analyze: !!analyze }) }),
+  stats: (connId) => request(`/obs-api/stats?connId=${encodeURIComponent(connId)}`),
+  listSessions: (connId) => request(`/obs-api/sessions?connId=${encodeURIComponent(connId)}`),
+  killSession: (connId, id) =>
+    request(`/obs-api/sessions?connId=${encodeURIComponent(connId)}&id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  listUsers: (connId) => request(`/obs-api/users?connId=${encodeURIComponent(connId)}`),
+  createUser: (connId, username, password) =>
+    request('/obs-api/users', { method: 'POST', body: JSON.stringify({ ConnID: connId, Username: username, Password: password }) }),
+  dropUser: (connId, username) =>
+    request(`/obs-api/users?connId=${encodeURIComponent(connId)}&username=${encodeURIComponent(username)}`, { method: 'DELETE' }),
+  listGrants: (connId, username) => request(`/obs-api/grants?connId=${encodeURIComponent(connId)}&username=${encodeURIComponent(username)}`),
+  grantPrivilege: (connId, username, privilege, db, schema, table) =>
+    request('/obs-api/grant', {
+      method: 'POST',
+      body: JSON.stringify({ ConnID: connId, Username: username, Privilege: privilege, DB: db, Schema: schema, Table: table }),
+    }),
+  revokePrivilege: (connId, username, privilege, db, schema, table) =>
+    request('/obs-api/revoke', {
+      method: 'POST',
+      body: JSON.stringify({ ConnID: connId, Username: username, Privilege: privilege, DB: db, Schema: schema, Table: table }),
+    }),
 }
 
 // Engines with their own browsing paradigm (key browser) instead of the

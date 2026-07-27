@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"strings"
 
 	_ "github.com/nakagami/firebirdsql"
 )
@@ -161,6 +162,150 @@ func (d *FirebirdDriver) GetForeignKeys(ctx context.Context, database, schema, t
 
 func (d *FirebirdDriver) Query(ctx context.Context, database, query string) QueryResult {
 	return execSQL(ctx, d.db, query)
+}
+
+// CreateDatabase/DropDatabase are unsupported: a connection is scoped to a
+// single fixed database file (ConnParams.Database, see ListDatabases above).
+func (d *FirebirdDriver) CreateDatabase(ctx context.Context, name string) error {
+	return ErrUnsupported
+}
+
+func (d *FirebirdDriver) DropDatabase(ctx context.Context, name string) error {
+	return ErrUnsupported
+}
+
+// CreateSchema/DropSchema are unsupported: Firebird has no schema concept
+// (see ListSchemas above, which always returns the fixed "main").
+func (d *FirebirdDriver) CreateSchema(ctx context.Context, database, schema string) error {
+	return ErrUnsupported
+}
+
+func (d *FirebirdDriver) DropSchema(ctx context.Context, database, schema string) error {
+	return ErrUnsupported
+}
+
+func (d *FirebirdDriver) CreateTable(ctx context.Context, database, schema, table string, columns []ColumnDef) error {
+	stmt, err := buildCreateTableSQL(quoteIdent(table), columns, quoteIdent)
+	if err != nil {
+		return err
+	}
+	_, err = d.db.ExecContext(ctx, stmt)
+	return err
+}
+
+func (d *FirebirdDriver) DropTable(ctx context.Context, database, schema, table string) error {
+	_, err := d.db.ExecContext(ctx, "DROP TABLE "+quoteIdent(table))
+	return err
+}
+
+func (d *FirebirdDriver) BackupTable(ctx context.Context, database, schema, table string) (string, error) {
+	cols, err := d.GetColumns(ctx, database, schema, table)
+	if err != nil {
+		return "", err
+	}
+	colDefs := make([]ColumnDef, len(cols))
+	for i, c := range cols {
+		colDefs[i] = ColumnDef{Name: c.Name, Type: c.DataType, Nullable: c.Nullable, PrimaryKey: c.Key == "PK", Default: c.Default}
+	}
+	ref := quoteIdent(table)
+	createStmt, err := buildCreateTableSQL(ref, colDefs, quoteIdent)
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	sb.WriteString(createStmt)
+	sb.WriteString(";\n\n")
+
+	result := d.Query(ctx, database, "SELECT * FROM "+ref)
+	if result.Error != "" {
+		return "", fmt.Errorf("%s", result.Error)
+	}
+	colNames := make([]string, len(cols))
+	for i, c := range cols {
+		colNames[i] = quoteIdent(c.Name)
+	}
+	for _, row := range result.Rows {
+		vals := make([]string, len(row))
+		for i, v := range row {
+			vals[i] = sqlStringLiteral(v)
+		}
+		sb.WriteString(fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s);\n", ref, strings.Join(colNames, ", "), strings.Join(vals, ", ")))
+	}
+	return sb.String(), nil
+}
+
+func (d *FirebirdDriver) Capabilities() Capabilities {
+	return Capabilities{
+		CreateDatabase: false, DropDatabase: false,
+		CreateSchema: false, DropSchema: false,
+		CreateTable: true, DropTable: true,
+		Backup: true, Restore: true,
+	}
+}
+
+// Explainer is deliberately NOT implemented: classic Firebird has no
+// single-statement "EXPLAIN <query>" SQL surface — plan info is normally
+// obtained through isql's SET PLAN/client-side API hooks, not through a
+// query text this driver's Query() path could run, so forcing something
+// here would be fragile.
+
+// SessionManager is deliberately NOT implemented for the same reason no
+// StatsProvider is added: Firebird's per-connection SQL surface has no
+// lightweight equivalent of a process/session list (that lives in the
+// gstat/gfix tooling instead of SQL), so there's nothing solid to build on.
+
+// ListUsers implements UserManager via SEC$USERS (Firebird 3+ only — older
+// Firebird has no SQL-visible user table at all).
+func (d *FirebirdDriver) ListUsers(ctx context.Context) ([]UserInfo, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT TRIM(sec$user_name), COALESCE(sec$admin, 'FALSE') FROM sec$users ORDER BY sec$user_name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserInfo
+	for rows.Next() {
+		var name, admin string
+		if err := rows.Scan(&name, &admin); err != nil {
+			return nil, err
+		}
+		out = append(out, UserInfo{Name: name, Superuser: strings.EqualFold(admin, "TRUE")})
+	}
+	return out, rows.Err()
+}
+
+// CreateUser implements UserManager (Firebird 3+).
+func (d *FirebirdDriver) CreateUser(ctx context.Context, username, password string) error {
+	_, err := d.db.ExecContext(ctx, "CREATE USER "+quoteIdent(username)+" PASSWORD "+sqlStringLiteral(password))
+	return err
+}
+
+// DropUser implements UserManager (Firebird 3+).
+func (d *FirebirdDriver) DropUser(ctx context.Context, username string) error {
+	_, err := d.db.ExecContext(ctx, "DROP USER "+quoteIdent(username))
+	return err
+}
+
+// GrantPrivilege implements UserManager (database/schema are ignored —
+// a Firebird connection is scoped to one fixed database file with no
+// schema level, see ListDatabases/ListSchemas above; table is the only
+// scope that varies here, with an empty table meaning a database-wide grant).
+func (d *FirebirdDriver) GrantPrivilege(ctx context.Context, username, privilege, database, schema, table string) error {
+	scope := "ON " + quoteIdent(table) + " "
+	if table == "" {
+		scope = ""
+	}
+	_, err := d.db.ExecContext(ctx, "GRANT "+privilege+" "+scope+"TO "+quoteIdent(username))
+	return err
+}
+
+// RevokePrivilege implements UserManager.
+func (d *FirebirdDriver) RevokePrivilege(ctx context.Context, username, privilege, database, schema, table string) error {
+	scope := "ON " + quoteIdent(table) + " "
+	if table == "" {
+		scope = ""
+	}
+	_, err := d.db.ExecContext(ctx, "REVOKE "+privilege+" "+scope+"FROM "+quoteIdent(username))
+	return err
 }
 
 func (d *FirebirdDriver) Close() error {

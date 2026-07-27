@@ -172,6 +172,273 @@ func (d *ElasticsearchDriver) DeleteKey(ctx context.Context, database, key strin
 	return err
 }
 
+func (d *ElasticsearchDriver) CreateDatabase(ctx context.Context, name string) error {
+	_, err := d.do(ctx, http.MethodPut, "/"+name, nil)
+	return err
+}
+
+func (d *ElasticsearchDriver) DropDatabase(ctx context.Context, name string) error {
+	_, err := d.do(ctx, http.MethodDelete, "/"+name, nil)
+	return err
+}
+
+// CreateContainer/DropContainer are unsupported: in this mapping an index is
+// the "database" and a document is the "key" — there's no grouping level in
+// between.
+func (d *ElasticsearchDriver) CreateContainer(ctx context.Context, database, container string) error {
+	return ErrUnsupported
+}
+
+func (d *ElasticsearchDriver) DropContainer(ctx context.Context, database, container string) error {
+	return ErrUnsupported
+}
+
+// BackupDatabase exports every document in the index as NDJSON, reusing
+// ListKeys' bounded (500-hit) _search and GetValue's per-document JSON body.
+func (d *ElasticsearchDriver) BackupDatabase(ctx context.Context, database string) (string, error) {
+	keys, err := d.ListKeys(ctx, database, "*")
+	if err != nil {
+		return "", err
+	}
+	entries := make([]KVBackupEntry, 0, len(keys))
+	for _, key := range keys {
+		v, err := d.GetValue(ctx, database, key)
+		if err != nil {
+			return "", err
+		}
+		if v.Type == "none" {
+			continue
+		}
+		entries = append(entries, KVBackupEntry{Key: key, Value: v.Value, Type: v.Type})
+	}
+	return encodeKVBackupNDJSON(entries)
+}
+
+func (d *ElasticsearchDriver) Capabilities() Capabilities {
+	return Capabilities{
+		CreateDatabase: true,
+		DropDatabase:   true,
+		CreateSchema:   false,
+		DropSchema:     false,
+		CreateTable:    false,
+		DropTable:      false,
+		Backup:         true,
+		Restore:        true,
+	}
+}
+
+// Explainer is deliberately NOT implemented for Elasticsearch: its _explain
+// and _validate/query?explain=true APIs both need a structured Query DSL
+// body (a JSON object describing the query), not a plain query string — and
+// this adapter's own query surface (ListKeys/GetValue) is document/key
+// browsing, not a free-text query box, so there's no single string here for
+// Explainer's `query string` parameter to carry a Query DSL into.
+
+func esFloat(m map[string]any, path ...string) float64 {
+	var cur any = m
+	for _, key := range path {
+		mm, ok := cur.(map[string]any)
+		if !ok {
+			return 0
+		}
+		cur, ok = mm[key]
+		if !ok {
+			return 0
+		}
+	}
+	switch v := cur.(type) {
+	case float64:
+		return v
+	case int:
+		return float64(v)
+	default:
+		return 0
+	}
+}
+
+// Stats implements StatsProvider via _cluster/stats — cluster-wide, since
+// Stats itself takes no index/database argument.
+func (d *ElasticsearchDriver) Stats(ctx context.Context) (EngineStats, error) {
+	out, err := d.do(ctx, http.MethodGet, "/_cluster/stats", nil)
+	if err != nil {
+		return EngineStats{}, err
+	}
+	storeBytes := esFloat(out, "indices", "store", "size_in_bytes")
+	return EngineStats{Metrics: []StatMetric{
+		{Label: "Documentos", Value: esFloat(out, "indices", "docs", "count"), Unit: "count"},
+		{Label: "Índices", Value: esFloat(out, "indices", "count"), Unit: "count"},
+		{Label: "Tamaño de almacenamiento", Value: storeBytes / (1024 * 1024), Unit: "MB"},
+		{Label: "Nodos", Value: esFloat(out, "nodes", "count", "total"), Unit: "count"},
+		{Label: "Shards primarios", Value: esFloat(out, "indices", "shards", "primaries"), Unit: "count"},
+	}}, nil
+}
+
+// ListSessions implements SessionManager via _tasks, listing in-flight
+// search/index tasks across every node (not scoped to one index) — the
+// closest analog Elasticsearch has to "sessions".
+func (d *ElasticsearchDriver) ListSessions(ctx context.Context) ([]SessionInfo, error) {
+	out, err := d.do(ctx, http.MethodGet, "/_tasks?actions=*search*,*index*&detailed=true", nil)
+	if err != nil {
+		return nil, err
+	}
+	nodes, _ := out["nodes"].(map[string]any)
+	var sessions []SessionInfo
+	for nodeID, nodeVal := range nodes {
+		node, ok := nodeVal.(map[string]any)
+		if !ok {
+			continue
+		}
+		tasks, _ := node["tasks"].(map[string]any)
+		for taskID, taskVal := range tasks {
+			task, ok := taskVal.(map[string]any)
+			if !ok {
+				continue
+			}
+			action, _ := task["action"].(string)
+			desc, _ := task["description"].(string)
+			runningNanos, _ := task["running_time_in_nanos"].(float64)
+			sessions = append(sessions, SessionInfo{
+				ID:         nodeID + ":" + taskID,
+				State:      action,
+				Query:      desc,
+				DurationMs: int64(runningNanos / 1e6),
+			})
+		}
+	}
+	return sessions, nil
+}
+
+// KillSession implements SessionManager via POST /_tasks/{id}/_cancel. id is
+// the "node:task_id" form ListSessions reports — only cancellable tasks can
+// actually be cancelled, ES's own response reflects that rather than this
+// method pre-filtering.
+func (d *ElasticsearchDriver) KillSession(ctx context.Context, id string) error {
+	_, err := d.do(ctx, http.MethodPost, "/_tasks/"+id+"/_cancel", nil)
+	return err
+}
+
+// esUserDoc mirrors the fields of a Security API user document we care
+// about (GET/PUT /_security/user/{username}).
+type esUserDoc struct {
+	Roles    []string `json:"roles"`
+	Enabled  bool     `json:"enabled"`
+	FullName string   `json:"full_name"`
+	Metadata any      `json:"metadata"`
+	Password string   `json:"password,omitempty"`
+}
+
+// ListUsers implements UserManager via the Security API's GET
+// /_security/user. This endpoint (and the rest of this interface's methods)
+// only works on licensed/security-enabled clusters — on a cluster without
+// security enabled, ES itself returns an error (403/"security not enabled")
+// which is surfaced to the caller as-is rather than pre-detected here.
+func (d *ElasticsearchDriver) ListUsers(ctx context.Context) ([]UserInfo, error) {
+	out, err := d.do(ctx, http.MethodGet, "/_security/user", nil)
+	if err != nil {
+		return nil, err
+	}
+	delete(out, "__status")
+	users := make([]UserInfo, 0, len(out))
+	for name, raw := range out {
+		b, err := json.Marshal(raw)
+		if err != nil {
+			continue
+		}
+		var u esUserDoc
+		if err := json.Unmarshal(b, &u); err != nil {
+			continue
+		}
+		superuser := false
+		for _, r := range u.Roles {
+			if r == "superuser" {
+				superuser = true
+			}
+		}
+		users = append(users, UserInfo{Name: name, Roles: u.Roles, Superuser: superuser})
+	}
+	return users, nil
+}
+
+// CreateUser implements UserManager via PUT /_security/user/{username},
+// created with no roles yet (an empty roles array is valid) — roles are
+// attached afterward via GrantPrivilege.
+func (d *ElasticsearchDriver) CreateUser(ctx context.Context, username, password string) error {
+	_, err := d.do(ctx, http.MethodPut, "/_security/user/"+username, map[string]any{
+		"password": password,
+		"roles":    []string{},
+	})
+	return err
+}
+
+// DropUser implements UserManager via DELETE /_security/user/{username}.
+func (d *ElasticsearchDriver) DropUser(ctx context.Context, username string) error {
+	_, err := d.do(ctx, http.MethodDelete, "/_security/user/"+username, nil)
+	return err
+}
+
+// esUserRoles fetches a user's current roles array via GET
+// /_security/user/{username}.
+func (d *ElasticsearchDriver) esUserRoles(ctx context.Context, username string) ([]string, error) {
+	out, err := d.do(ctx, http.MethodGet, "/_security/user/"+username, nil)
+	if err != nil {
+		return nil, err
+	}
+	raw, ok := out[username]
+	if !ok {
+		return nil, fmt.Errorf("elasticsearch: usuario %q no encontrado", username)
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var u esUserDoc
+	if err := json.Unmarshal(b, &u); err != nil {
+		return nil, err
+	}
+	return u.Roles, nil
+}
+
+// GrantPrivilege implements UserManager. Elasticsearch security is
+// role-based (a role bundles its own privilege definitions) rather than a
+// single ad hoc "grant this one thing" call, so `privilege` here is
+// reinterpreted AS a role name: this reads the user's current roles array,
+// adds privilege if not already present, and PUTs the whole user document
+// back — there's no endpoint to add one role to a user in place.
+// database/schema/table are ignored: ES role privileges are defined on the
+// role itself (via a separate role definition), not per grant call.
+func (d *ElasticsearchDriver) GrantPrivilege(ctx context.Context, username, privilege, database, schema, table string) error {
+	roles, err := d.esUserRoles(ctx, username)
+	if err != nil {
+		return err
+	}
+	for _, r := range roles {
+		if r == privilege {
+			return nil
+		}
+	}
+	roles = append(roles, privilege)
+	_, err = d.do(ctx, http.MethodPut, "/_security/user/"+username, map[string]any{"roles": roles})
+	return err
+}
+
+// RevokePrivilege implements UserManager — see GrantPrivilege for the
+// role-array read-modify-write this mirrors, removing privilege instead of
+// adding it.
+func (d *ElasticsearchDriver) RevokePrivilege(ctx context.Context, username, privilege, database, schema, table string) error {
+	roles, err := d.esUserRoles(ctx, username)
+	if err != nil {
+		return err
+	}
+	kept := roles[:0]
+	for _, r := range roles {
+		if r != privilege {
+			kept = append(kept, r)
+		}
+	}
+	_, err = d.do(ctx, http.MethodPut, "/_security/user/"+username, map[string]any{"roles": kept})
+	return err
+}
+
 func (d *ElasticsearchDriver) Close() error {
 	return nil
 }

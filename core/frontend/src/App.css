@@ -1,6 +1,50 @@
-#app-root {
-  display: flex;
+/* ── App shell: a full-window-width title bar above the sidebar+main-area
+   row (see App.jsx) ── */
+.app-shell {
   height: 100%;
+  display: flex;
+  flex-direction: column;
+  --sidebar-width: 240px; /* kept in sync with #conn-sb's own width below */
+}
+
+.app-titlebar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 56px;
+  padding-right: 18px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+}
+
+/* Fixed to the sidebar's own width so .titlebar-tabs-slot right after it
+   starts exactly where the sidebar ends / the main content column begins,
+   regardless of the logo's own size. */
+.app-titlebar-brand {
+  flex: 0 0 var(--sidebar-width);
+  display: flex;
+  align-items: center;
+  padding-left: 18px;
+}
+
+/* main.go configures the macOS window with FullSizeContent + a hidden
+   title bar, so the OS draws its native traffic-light buttons directly on
+   top of the web content's top-left corner instead of in their own
+   reserved strip. Reserving left padding here (applied only on macOS, see
+   App.jsx's IS_MAC) keeps the buttons clear of the logo horizontally; the
+   bar's own height (well beyond the buttons' small fixed size near the very
+   top) is what visually reads as "pushing them down" relative to the
+   enlarged logo, since macOS doesn't expose an API to actually reposition
+   them. */
+.app-titlebar.mac .app-titlebar-brand {
+  padding-left: 84px;
+}
+
+#app-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 
 .app-loading {
@@ -13,17 +57,12 @@
 
 /* ── Sidebar ── */
 #conn-sb {
-  width: 240px;
-  min-width: 240px;
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
   background: var(--surface-2);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-}
-
-.sb-brand {
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border);
 }
 
 .sb-new {
@@ -186,14 +225,6 @@
   flex-direction: column;
 }
 
-.topbar-global {
-  display: flex;
-  align-items: center;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-
 .workspace {
   flex: 1;
   min-height: 0;
@@ -246,13 +277,28 @@
   background: var(--surface);
 }
 
+/* Slot inside .app-titlebar (App.jsx) that Workspace's query-tabs bar
+   portals into, so tabs sit next to the logo instead of their own row. */
+.titlebar-tabs-slot {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  padding-left: 14px;
+  /* No overflow-x here on purpose: setting it (even just on the x-axis)
+     forces the browser to compute overflow-y as "auto" too per the CSS
+     overflow spec, which clips the active tab's -1px negative margin
+     below (see .query-tab) before it can paint over the bar's divider
+     line — that clipping was why the active tab never visually merged. */
+  overflow: visible;
+}
+
 .query-tabs {
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-2);
-  padding: 4px 8px 0;
+  height: 100%;
 }
 
 .query-ctx-breadcrumb {
@@ -273,31 +319,42 @@
   margin: 0;
 }
 
+/* Filing-card / rolodex look: rounded top corners like a folder tab. Every
+   tab keeps a real 1px bottom border (not "none") so its position lines up
+   exactly with .app-titlebar's own divider — the active tab then simply
+   recolors THAT ONE EDGE to match the bar's background, which visually
+   erases it against the divider line beneath, and a negative margin +
+   raised z-index makes it paint on top of (not beside) that line. This is
+   more robust than trying to overlay a separate shadow/highlight on top of
+   the divider — inactive tabs are untouched and keep the visible grey
+   border that reads as "sitting behind" the active one. */
 .query-tab {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 7px 14px;
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
   color: var(--text-muted);
-  border: 1px solid transparent;
-  border-top-width: 2px;
-  border-bottom: none;
-  border-radius: 6px 6px 0 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px 8px 0 0;
   margin-bottom: -1px;
 }
 
-/* Punches through the tab row's bottom border and matches the toolbar's
-   background right below it, so the active tab reads as physically
-   attached to its content instead of a separate floating strip. */
+.query-tab:hover {
+  color: var(--text);
+}
+
 .query-tab.on {
   color: var(--text);
   font-weight: 600;
-  background: var(--surface);
+  background: #ffffff;
   border-color: var(--border);
-  border-top-color: var(--accent);
-  border-bottom: 1px solid var(--surface);
+  border-bottom-color: #ffffff;
+  position: relative;
+  z-index: 2;
 }
 
 .query-tab-close {
@@ -811,4 +868,71 @@
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ── Users/permissions panel (Workspace tool tab) ── */
+.users-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.users-panel-list {
+  width: 300px;
+  min-width: 300px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.users-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.users-panel-row:hover {
+  background: var(--surface-2);
+}
+
+.users-panel-row.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.users-panel-detail {
+  flex: 1;
+  min-width: 0;
+  padding: 18px 22px;
+  overflow-y: auto;
+}
+
+.users-panel-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 10px 12px;
+  line-height: 1.5;
+}
+
+.chip-toggle {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.chip-toggle.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
 }

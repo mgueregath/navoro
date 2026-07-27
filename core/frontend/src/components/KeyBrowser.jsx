@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react'
+import { FiArchive, FiActivity, FiBarChart2, FiUsers } from 'react-icons/fi'
 import { api } from '../api'
 import { useTranslation } from '../i18n'
+import NamePromptModal from './NamePromptModal'
+import BackupRestoreModal from './BackupRestoreModal'
+import SessionsMonitor from './SessionsMonitor'
+import StatsDashboard from './StatsDashboard'
+import UsersModal from './UsersModal'
 
 export default function KeyBrowser({ workspace, onDisconnect }) {
   const { t } = useTranslation()
@@ -14,13 +20,34 @@ export default function KeyBrowser({ workspace, onDisconnect }) {
   const [editValue, setEditValue] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [capabilities, setCapabilities] = useState(null)
+  const [creatingDb, setCreatingDb] = useState(false)
+  const [showBackup, setShowBackup] = useState(false)
+  const [obsTool, setObsTool] = useState(null) // 'sessions' | 'stats' | 'users' | null
 
-  useEffect(() => {
+  const loadDatabases = () =>
     api
       .kvDatabases(connId)
       .then((dbs) => setDatabases(dbs && dbs.length ? dbs : ['0']))
       .catch(() => {})
+
+  useEffect(() => {
+    loadDatabases()
+    api
+      .capabilities(connId)
+      .then(setCapabilities)
+      .catch(() => setCapabilities(null))
   }, [connId])
+
+  const dropDatabase = async () => {
+    if (!confirm(t('sidebar.confirmDropDatabase', { name: database }))) return
+    try {
+      await api.kvDropDatabase(connId, database)
+      loadDatabases()
+    } catch (e) {
+      setError(t('sidebar.dropError', { message: String(e.message || e) }))
+    }
+  }
 
   const loadKeys = () => {
     setLoading(true)
@@ -90,6 +117,36 @@ export default function KeyBrowser({ workspace, onDisconnect }) {
             </option>
           ))}
         </select>
+        {capabilities?.createDatabase && (
+          <button className="btn" onClick={() => setCreatingDb(true)}>
+            {t('sidebar.createDatabase')}
+          </button>
+        )}
+        {capabilities?.dropDatabase && (
+          <button className="btn" onClick={dropDatabase}>
+            {t('sidebar.dropDatabase')}
+          </button>
+        )}
+        {capabilities?.backup && (
+          <button className="btn" onClick={() => setShowBackup(true)} title={t('common.backupRestore')}>
+            <FiArchive size={14} />
+          </button>
+        )}
+        {capabilities?.sessions && (
+          <button className="btn" onClick={() => setObsTool('sessions')} title={t('sidebar.activeSessions')}>
+            <FiActivity size={14} />
+          </button>
+        )}
+        {capabilities?.stats && (
+          <button className="btn" onClick={() => setObsTool('stats')} title={t('sidebar.engineStats')}>
+            <FiBarChart2 size={14} />
+          </button>
+        )}
+        {capabilities?.users && (
+          <button className="btn" onClick={() => setObsTool('users')} title={t('sidebar.usersAndPermissions')}>
+            <FiUsers size={14} />
+          </button>
+        )}
         <input
           className="input"
           style={{ width: 220, margin: 0 }}
@@ -157,6 +214,18 @@ export default function KeyBrowser({ workspace, onDisconnect }) {
           {error && <div className="error-text">{error}</div>}
         </div>
       </div>
+
+      {creatingDb && (
+        <NamePromptModal
+          title={t('sidebar.createDatabase')}
+          onSubmit={(name) => api.kvCreateDatabase(connId, name).then(loadDatabases)}
+          onClose={() => setCreatingDb(false)}
+        />
+      )}
+      {showBackup && <BackupRestoreModal connId={connId} database={database} isKV onClose={() => setShowBackup(false)} />}
+      {obsTool === 'sessions' && <SessionsMonitor connId={connId} onClose={() => setObsTool(null)} />}
+      {obsTool === 'stats' && <StatsDashboard connId={connId} onClose={() => setObsTool(null)} />}
+      {obsTool === 'users' && <UsersModal connId={connId} onClose={() => setObsTool(null)} />}
     </div>
   )
 }

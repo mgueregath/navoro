@@ -44,11 +44,51 @@ export default {
   'sidebar.importCsvEllipsis': 'Importar CSV…',
   'sidebar.openTable': 'Abrir tabla',
   'sidebar.importCsvToTable': 'Importar CSV a esta tabla…',
+  'sidebar.createDatabase': 'Crear base de datos…',
+  'sidebar.dropDatabase': 'Eliminar base de datos',
+  'sidebar.createSchema': 'Crear schema…',
+  'sidebar.dropSchema': 'Eliminar schema',
+  'sidebar.createTable': 'Crear tabla…',
+  'sidebar.dropTable': 'Eliminar tabla',
+  'sidebar.createCollection': 'Crear colección…',
+  'sidebar.dropCollection': 'Eliminar colección',
+  'sidebar.backupDatabase': 'Backup de la base de datos',
+  'sidebar.backupSchema': 'Backup del schema',
+  'sidebar.backupTable': 'Backup de la tabla',
+  'sidebar.confirmDropDatabase': '¿Eliminar la base de datos «{{name}}»? Esta acción no se puede deshacer.',
+  'sidebar.confirmDropSchema': '¿Eliminar el schema «{{name}}»? Esta acción no se puede deshacer.',
+  'sidebar.confirmDropTable': '¿Eliminar la tabla «{{name}}»? Esta acción no se puede deshacer.',
+  'sidebar.confirmDropCollection': '¿Eliminar la colección «{{name}}»? Esta acción no se puede deshacer.',
+  'sidebar.dropError': 'No se pudo eliminar: {{message}}',
+
+  // NamePromptModal.jsx
+  'namePrompt.name': 'Nombre',
+  'namePrompt.required': 'El nombre es obligatorio.',
+  'namePrompt.creating': 'Creando…',
+  'namePrompt.createError': 'No se pudo crear: {{message}}',
+
+  // CreateTableModal.jsx
+  'createTable.title': 'Crear tabla',
+  'createTable.tableName': 'Nombre de la tabla',
+  'createTable.columns': 'Columnas',
+  'createTable.columnName': 'Nombre',
+  'createTable.columnType': 'Tipo',
+  'createTable.nullable': 'Nullable',
+  'createTable.primaryKey': 'PK',
+  'createTable.addColumn': '+ Agregar columna',
+  'createTable.removeColumn': 'Quitar',
+  'createTable.creating': 'Creando…',
+  'createTable.createButton': 'Crear tabla',
+  'createTable.needsOneColumn': 'Agrega al menos una columna con nombre y tipo.',
+  'createTable.createError': 'No se pudo crear la tabla: {{message}}',
 
   // Workspace.jsx query-tabs toolbar
   'topBar.selectDatabase': '— base de datos —',
   'topBar.run': 'Ejecutar',
   'topBar.stop': 'Detener',
+  'topBar.explain': 'Explain',
+  'topBar.explainAnalyze': 'Explain Analyze',
+  'topBar.explaining': 'Explicando…',
 
   // ConnectionModal.jsx
   'connectionModal.editTitle': 'Editar conexión',
@@ -148,18 +188,26 @@ export default {
 
   // BackupRestoreModal.jsx
   'backupRestore.subtitle': 'Dump lógico portable (CREATE TABLE best-effort + INSERT), no el formato binario nativo del motor.',
+  'backupRestore.subtitleKV': 'Export lógico portable (NDJSON, una línea por key), no el formato binario nativo del motor.',
   'backupRestore.backupDescription': 'Genera y descarga un script .sql con todas las tablas de «{{database}}».',
+  'backupRestore.backupDescriptionSchema': 'Genera y descarga un script .sql con todas las tablas del schema «{{schema}}».',
+  'backupRestore.backupDescriptionTable': 'Genera y descarga un script .sql con la tabla «{{table}}».',
+  'backupRestore.backupDescriptionKV': 'Genera y descarga un export .ndjson con todas las keys de «{{database}}».',
   'backupRestore.generating': 'Generando…',
   'backupRestore.generateButton': 'Generar backup',
   'backupRestore.sqlFile': 'Archivo .sql',
+  'backupRestore.ndjsonFile': 'Archivo .ndjson',
   'backupRestore.restoring': 'Restaurando…',
   'backupRestore.restoreButton': 'Ejecutar restore',
   'backupRestore.tableReadError': '{{table}}: no se pudo leer ({{error}})',
   'backupRestore.backupComplete': 'Backup completo: {{count}} tablas.',
+  'backupRestore.backupCompleteKV': 'Backup completo.',
   'backupRestore.restoreComplete': 'Restore completo: {{count}} sentencias, {{errors}} errores.',
+  'backupRestore.restoreCompleteKV': 'Restore completo.',
   'backupRestore.statementError': 'Sentencia {{n}}: {{message}}',
   'backupRestore.progressPlain': '{{done}}/{{total}}',
   'backupRestore.progressWithLabel': '{{done}}/{{total}} · {{label}}',
+  'backupRestore.notSupported': 'Este motor no soporta backup/restore en este alcance.',
 
   // StructureSyncModal.jsx
   'structureSync.subtitle':
@@ -210,6 +258,69 @@ export default {
 
   // ThemeToggle.jsx
   'themeToggle.title': 'Cambiar tema',
+
+  // Sidebar.jsx — observability menu entries
+  'sidebar.activeSessions': 'Sesiones activas',
+  'sidebar.engineStats': 'Estadísticas del motor',
+  'sidebar.usersAndPermissions': 'Usuarios y permisos',
+
+  // SessionsMonitor.jsx
+  'sessionsMonitor.title': 'Sesiones activas',
+  'sessionsMonitor.subtitle': 'Sesiones/procesos activos en el motor conectado — se actualiza automáticamente.',
+  'sessionsMonitor.refresh': 'Actualizar',
+  'sessionsMonitor.kill': 'Terminar',
+  'sessionsMonitor.confirmKill': '¿Terminar la sesión «{{id}}»? Esta acción es irreversible y puede afectar el trabajo de otros usuarios.',
+  'sessionsMonitor.killError': 'No se pudo terminar la sesión: {{message}}',
+  'sessionsMonitor.noSessions': 'Sin sesiones activas.',
+  'sessionsMonitor.colId': 'ID',
+  'sessionsMonitor.colUser': 'Usuario',
+  'sessionsMonitor.colClient': 'Cliente',
+  'sessionsMonitor.colDatabase': 'Base de datos',
+  'sessionsMonitor.colState': 'Estado',
+  'sessionsMonitor.colQuery': 'Query',
+  'sessionsMonitor.colDuration': 'Duración',
+
+  // StatsDashboard.jsx
+  'statsDashboard.title': 'Estadísticas del motor',
+  'statsDashboard.subtitle': 'Snapshot en vivo de métricas del motor conectado — se actualiza cada pocos segundos.',
+  'statsDashboard.loading': 'Cargando métricas…',
+  'statsDashboard.noMetrics': 'Este motor no expone métricas.',
+
+  // UsersModal.jsx
+  'usersModal.title': 'Usuarios y permisos',
+  'usersModal.subtitle': 'Usuarios/roles del motor conectado (no las conexiones guardadas de navoro).',
+  'usersModal.newUser': 'Nuevo usuario…',
+  'usersModal.username': 'Usuario',
+  'usersModal.password': 'Contraseña',
+  'usersModal.superuser': 'Superusuario',
+  'usersModal.roles': 'Roles',
+  'usersModal.confirmDropUser': '¿Eliminar el usuario «{{name}}»?',
+  'usersModal.dropError': 'No se pudo eliminar: {{message}}',
+  'usersModal.grantTitle': 'Otorgar / revocar permiso',
+  'usersModal.grantTitleFor': 'Permisos de «{{name}}»',
+  'usersModal.privilege': 'Privilegio',
+  'usersModal.privilegePlaceholder': 'ej. SELECT, ALL, readWrite…',
+  'usersModal.customPrivilegePlaceholder': 'Otro privilegio (ej. readWrite, @read, dbAdmin…)',
+  'usersModal.scopeDb': 'Base de datos (opcional)',
+  'usersModal.scopeSchema': 'Schema (opcional)',
+  'usersModal.scopeTable': 'Tabla (opcional)',
+  'usersModal.grant': 'Otorgar',
+  'usersModal.revoke': 'Revocar',
+  'usersModal.grantSuccess': 'Permiso otorgado.',
+  'usersModal.revokeSuccess': 'Permiso revocado.',
+  'usersModal.actionError': 'Error: {{message}}',
+  'usersModal.noUsers': 'Sin usuarios.',
+
+  // UsersPanel.jsx
+  'usersPanel.selectUserHint': 'Selecciona un usuario de la lista para ver y asignar sus permisos.',
+  'usersPanel.superuserNote': 'Este usuario es superusuario: ya tiene acceso completo a todas las bases de datos, así que sus permisos individuales no se pueden editar aquí.',
+  'usersPanel.grantsNotSupported': 'Este motor no permite verificar qué permisos tiene el usuario actualmente — las casillas parten sin marcar; márcalas para otorgar el permiso correspondiente.',
+  'usersPanel.database': 'Base de datos',
+  'usersPanel.customTitle': 'Otro privilegio (roles, ACL, etc.)',
+  'usersPanel.customPrivilegePlaceholder': 'ej. readWrite, @read, dbAdmin…',
+  'usersPanel.chooseDatabase': '— elige base de datos —',
+  'usersPanel.grantSummary': 'Se otorgó {{privileges}} a «{{user}}» sobre «{{scope}}».',
+  'usersPanel.revokeSummary': 'Se revocó {{privileges}} de «{{user}}» sobre «{{scope}}».',
 
   // EmbeddedConnectForm.jsx (connect button, shared visual weight with common.connect)
   'embeddedConnect.connecting': 'Conectando…',

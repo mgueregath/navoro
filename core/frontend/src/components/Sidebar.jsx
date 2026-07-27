@@ -11,6 +11,9 @@ import {
   FiArchive,
   FiRefreshCw,
   FiLoader,
+  FiActivity,
+  FiBarChart2,
+  FiUsers,
 } from 'react-icons/fi'
 import { TbDatabase, TbSchema, TbTable } from 'react-icons/tb'
 import { api, normalizeType, TYPE_COLOR, KV_ENGINES, STANDALONE } from '../api'
@@ -22,10 +25,13 @@ import ImportCsvModal from './ImportCsvModal'
 import SchemaDiagram from './SchemaDiagram'
 import BackupRestoreModal from './BackupRestoreModal'
 import StructureSyncModal from './StructureSyncModal'
+import NamePromptModal from './NamePromptModal'
+import CreateTableModal from './CreateTableModal'
+import SessionsMonitor from './SessionsMonitor'
+import StatsDashboard from './StatsDashboard'
 import EngineIcon from '../engineIcons'
-import Logo from './Logo'
 
-export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, onConnectionOpened, onConnectionClosed }) {
+export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, onOpenTool, onConnectionOpened, onConnectionClosed }) {
   const { t } = useTranslation()
   const [connections, setConnections] = useState([])
   const [activeId, setActiveId] = useState(null)
@@ -46,8 +52,37 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
 
   const [loadingKey, setLoadingKey] = useState(null) // db name, or "db|schema" — node currently fetching its children
   const [ctxMenu, setCtxMenu] = useState(null) // {x, y, items}
-  const [dbTool, setDbTool] = useState(null) // {type: 'import'|'er'|'backup'|'sync', db}
+  const [dbTool, setDbTool] = useState(null) // {type: 'import'|'er'|'backup'|'sync', db, schema, table, scope}
   const [importTable, setImportTable] = useState(null) // {db, schema, table} — prefilled target for the import modal
+  const [capabilities, setCapabilities] = useState(null) // core.Capabilities for the open connection, or null
+  const [nameModal, setNameModal] = useState(null) // {kind: 'database'|'schema'|'table', db, onSubmit}
+  const [createTableModal, setCreateTableModal] = useState(null) // {db, schema}
+  const [obsTool, setObsTool] = useState(null) // 'sessions' | 'stats' | 'users' | null
+
+  // Backend connections that are currently open, keyed by saved-connection
+  // id — independent of which one's tree is expanded (activeId). Collapsing
+  // a connection's tree (clicking it again, or closing the "+" new-tab
+  // picker's source) must NOT tear down its backend connection; re-expanding
+  // an already-connected one must reuse its connId instead of dialing again.
+  const [connectedConns, setConnectedConns] = useState({}) // { [conn.id]: {connId, dbType} }
+
+  // Forces every "list X" fetch below to re-run against the backend instead
+  // of relying on cached tree state — used after a create/drop so the tree
+  // reflects the change immediately.
+  const refreshDatabases = async () => {
+    if (!connId) return
+    const dbs = (await api.databases(connId)) || []
+    setDatabases(dbs)
+  }
+  const refreshSchemas = async (db) => {
+    const schemas = (await api.schemas(connId, db)) || []
+    setSchemasByDb((s) => ({ ...s, [db]: schemas }))
+    return schemas
+  }
+  const refreshTables = async (db, schema) => {
+    const tables = (await api.tables(connId, db, schema)) || []
+    setTablesByKey((t) => ({ ...t, [`${db}|${schema}`]: tables }))
+  }
 
   const loadConnections = () => api.listConnections().then(setConnections).catch(() => {})
   useEffect(() => {
@@ -63,45 +98,82 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
     setExpandedSchema(null)
     setTablesByKey({})
     setSelected(null)
+    setCapabilities(null)
+  }
+
+  // Fetches capabilities + the database list (or auto-expands the lone
+  // database) for an already-established connection — shared by both the
+  // fresh-connect and reuse-existing-connection paths below.
+  const loadTree = async (id, nt, conn) => {
+    api
+      .capabilities(id)
+      .then(setCapabilities)
+      .catch(() => setCapabilities(null))
+    // Key-value engines (Redis) have no database→schema→table tree — the
+    // main-area KeyBrowser handles its own database/key listing instead.
+    if (!KV_ENGINES.has(nt)) {
+      const dbs = await api.databases(id)
+      setDatabases(dbs || [])
+      if ((dbs || []).length === 1) {
+        await toggleDb(id, dbs[0])
+      }
+    }
+    onWorkspaceOpen({ connId: id, dbType: nt, label: conn.name })
   }
 
   const openConnection = async (conn) => {
     if (activeId === conn.id) {
-      // Toggling an already-open connection off actually disconnects it
-      // (rather than just hiding its tree), so it stops appearing in the
-      // "new tab" connection picker and its backend resources are freed.
-      if (connId) {
-        api.disconnect(connId).catch(() => {})
-        onConnectionClosed?.(connId)
-      }
+      // Collapsing the tree only hides it — the backend connection stays
+      // open (see disconnectConnection for the actual "Desconectar" action).
       setActiveId(null)
       resetTree()
       return
     }
     setActiveId(conn.id)
     resetTree()
+
+    const existing = connectedConns[conn.id]
+    if (existing) {
+      // Already connected from a previous expand — reuse it instead of
+      // dialing a new backend connection.
+      setConnId(existing.connId)
+      setDbType(existing.dbType)
+      await loadTree(existing.connId, existing.dbType, conn)
+      return
+    }
+
     setConnectingId(conn.id)
     try {
       const { connId: id } = await api.openConnection(conn.id)
-      setConnId(id)
       const nt = normalizeType(conn.dbType)
+      setConnectedConns((m) => ({ ...m, [conn.id]: { connId: id, dbType: nt } }))
+      setConnId(id)
       setDbType(nt)
-      onWorkspaceOpen({ connId: id, dbType: nt, label: conn.name })
       onConnectionOpened?.({ connId: id, dbType: nt, label: conn.name })
-      // Key-value engines (Redis) have no database→schema→table tree — the
-      // main-area KeyBrowser handles its own database/key listing instead.
-      if (!KV_ENGINES.has(nt)) {
-        const dbs = await api.databases(id)
-        setDatabases(dbs || [])
-        if ((dbs || []).length === 1) {
-          await toggleDb(id, dbs[0])
-        }
-      }
+      await loadTree(id, nt, conn)
     } catch (e) {
       setConnectError(t('sidebar.connectError', { name: conn.name, message: String(e.message || e) }))
       setActiveId(null)
     } finally {
       setConnectingId(null)
+    }
+  }
+
+  // Actually tears down a connection's backend resources — bound to the
+  // "Desconectar" context-menu action, separate from just collapsing the
+  // tree (openConnection above).
+  const disconnectConnection = (conn) => {
+    const entry = connectedConns[conn.id]
+    if (!entry) return
+    api.disconnect(entry.connId).catch(() => {})
+    onConnectionClosed?.(entry.connId)
+    setConnectedConns((m) => {
+      const { [conn.id]: _removed, ...rest } = m
+      return rest
+    })
+    if (activeId === conn.id) {
+      setActiveId(null)
+      resetTree()
     }
   }
 
@@ -163,11 +235,8 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
 
   const deleteConnection = (conn) => {
     if (!confirm(t('sidebar.confirmDeleteConnection', { name: conn.name }))) return
-    if (activeId === conn.id && connId) {
-      api.disconnect(connId).catch(() => {})
-      onConnectionClosed?.(connId)
-      setActiveId(null)
-      resetTree()
+    if (connectedConns[conn.id]) {
+      disconnectConnection(conn)
     }
     api.deleteConnection(conn.id).then(loadConnections)
   }
@@ -175,17 +244,79 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
   const openConnectionMenu = (e, conn) => {
     e.preventDefault()
     e.stopPropagation()
+    const isConnected = !!connectedConns[conn.id]
+    const canCreateDb = activeId === conn.id && connId && capabilities?.createDatabase
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: activeId === conn.id ? t('common.disconnect') : t('common.connect'), icon: <FiLogOut />, onClick: () => openConnection(conn) },
+        {
+          label: isConnected ? t('common.disconnect') : t('common.connect'),
+          icon: <FiLogOut />,
+          onClick: () => (isConnected ? disconnectConnection(conn) : openConnection(conn)),
+        },
         { label: t('common.testConnection'), icon: <FiZap />, onClick: () => testConnection(conn) },
         { label: t('sidebar.editConnection'), icon: <FiEdit2 />, onClick: () => setEditingConn(conn) },
+        ...(canCreateDb
+          ? [
+              {
+                label: t('sidebar.createDatabase'),
+                icon: <TbDatabase />,
+                onClick: () =>
+                  setNameModal({
+                    title: t('sidebar.createDatabase'),
+                    onSubmit: async (name) => {
+                      await api.createDatabase(connId, name)
+                      await refreshDatabases()
+                    },
+                  }),
+              },
+            ]
+          : []),
+        ...(activeId === conn.id && connId && capabilities?.sessions
+          ? [{ label: t('sidebar.activeSessions'), icon: <FiActivity />, onClick: () => setObsTool('sessions') }]
+          : []),
+        ...(activeId === conn.id && connId && capabilities?.stats
+          ? [{ label: t('sidebar.engineStats'), icon: <FiBarChart2 />, onClick: () => setObsTool('stats') }]
+          : []),
+        ...(activeId === conn.id && connId && capabilities?.users
+          ? [{ label: t('sidebar.usersAndPermissions'), icon: <FiUsers />, onClick: () => onOpenTool?.('users') }]
+          : []),
         { separator: true },
         { label: t('sidebar.deleteConnection'), icon: <FiTrash2 />, danger: true, onClick: () => deleteConnection(conn) },
       ],
     })
+  }
+
+  const dropDatabase = async (db) => {
+    if (!confirm(t('sidebar.confirmDropDatabase', { name: db }))) return
+    try {
+      await api.dropDatabase(connId, db)
+      await refreshDatabases()
+    } catch (e) {
+      setConnectError(t('sidebar.dropError', { message: String(e.message || e) }))
+    }
+  }
+
+  const dropSchema = async (db, schema) => {
+    if (!confirm(t('sidebar.confirmDropSchema', { name: schema }))) return
+    try {
+      await api.dropSchema(connId, db, schema)
+      await refreshSchemas(db)
+    } catch (e) {
+      setConnectError(t('sidebar.dropError', { message: String(e.message || e) }))
+    }
+  }
+
+  const dropTable = async (db, schema, table) => {
+    if (!confirm(t('sidebar.confirmDropTable', { name: table }))) return
+    try {
+      await api.dropTable(connId, db, schema, table)
+      await refreshTables(db, schema)
+      if (selected === `${db}|${schema}|${table}`) setSelected(null)
+    } catch (e) {
+      setConnectError(t('sidebar.dropError', { message: String(e.message || e) }))
+    }
   }
 
   // flat: this engine's tree collapses the schema level (MySQL, SQLite —
@@ -204,8 +335,28 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
       items: [
         ...(flat ? [{ label: t('common.erDiagram'), icon: <FiShare2 />, onClick: () => setDbTool({ type: 'er', db, schema: '' }) }] : []),
         { label: t('sidebar.importCsvEllipsis'), icon: <FiUpload />, onClick: () => (setImportTable(null), setDbTool({ type: 'import', db })) },
-        { label: t('common.backupRestore'), icon: <FiArchive />, onClick: () => setDbTool({ type: 'backup', db }) },
+        { label: t('sidebar.backupDatabase'), icon: <FiArchive />, onClick: () => setDbTool({ type: 'backup', db, scope: 'database' }) },
         ...(STANDALONE ? [{ label: t('common.syncStructure'), icon: <FiRefreshCw />, onClick: () => setDbTool({ type: 'sync', db }) }] : []),
+        ...(flat && capabilities?.createTable
+          ? [{ label: t('sidebar.createTable'), icon: <TbTable />, onClick: () => setCreateTableModal({ db, schema: (schemasByDb[db] || [])[0] || '' }) }]
+          : []),
+        ...(!flat && capabilities?.createSchema
+          ? [
+              {
+                label: t('sidebar.createSchema'),
+                icon: <TbSchema />,
+                onClick: () =>
+                  setNameModal({
+                    title: t('sidebar.createSchema'),
+                    onSubmit: async (name) => {
+                      await api.createSchema(connId, db, name)
+                      await refreshSchemas(db)
+                    },
+                  }),
+              },
+            ]
+          : []),
+        ...(capabilities?.dropDatabase ? [{ separator: true }, { label: t('sidebar.dropDatabase'), icon: <FiTrash2 />, danger: true, onClick: () => dropDatabase(db) }] : []),
       ],
     })
   }
@@ -216,7 +367,14 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
-      items: [{ label: t('common.erDiagram'), icon: <FiShare2 />, onClick: () => setDbTool({ type: 'er', db, schema }) }],
+      items: [
+        { label: t('common.erDiagram'), icon: <FiShare2 />, onClick: () => setDbTool({ type: 'er', db, schema }) },
+        { label: t('sidebar.backupSchema'), icon: <FiArchive />, onClick: () => setDbTool({ type: 'backup', db, schema, scope: 'schema' }) },
+        ...(capabilities?.createTable
+          ? [{ label: t('sidebar.createTable'), icon: <TbTable />, onClick: () => setCreateTableModal({ db, schema }) }]
+          : []),
+        ...(capabilities?.dropSchema ? [{ separator: true }, { label: t('sidebar.dropSchema'), icon: <FiTrash2 />, danger: true, onClick: () => dropSchema(db, schema) }] : []),
+      ],
     })
   }
 
@@ -236,15 +394,16 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
             setDbTool({ type: 'import', db })
           },
         },
+        { label: t('sidebar.backupTable'), icon: <FiArchive />, onClick: () => setDbTool({ type: 'backup', db, schema, table, scope: 'table' }) },
+        ...(capabilities?.dropTable
+          ? [{ separator: true }, { label: t('sidebar.dropTable'), icon: <FiTrash2 />, danger: true, onClick: () => dropTable(db, schema, table) }]
+          : []),
       ],
     })
   }
 
   return (
     <div id="conn-sb">
-      <div className="sb-brand">
-        <Logo size={20} />
-      </div>
       <button className="btn btn-primary sb-new" onClick={() => setModalOpen(true)}>
         {t('sidebar.newConnection')}
       </button>
@@ -255,7 +414,8 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
           const nt = normalizeType(c.dbType)
           const open = activeId === c.id
           const connecting = connectingId === c.id
-          const connected = open && connId != null && !connecting
+          const isConnected = !!connectedConns[c.id] // backend connection alive, regardless of tree expansion
+          const showTree = open && connId != null && !connecting
           return (
             <div key={c.id}>
               <div className={`sb-conn${open ? ' open' : ''}`} onClick={() => openConnection(c)} onContextMenu={(e) => openConnectionMenu(e, c)}>
@@ -266,7 +426,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                   <EngineIcon type={nt} size={14} />
                 </span>
                 <span className="sb-conn-name">{c.name}</span>
-                {connected && <span className="sb-conn-status-dot" title={t('common.connect')} />}
+                {isConnected && <span className="sb-conn-status-dot" title={t('common.connect')} />}
                 <span
                   className="sb-conn-del"
                   onClick={(e) => {
@@ -277,7 +437,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                   ✕
                 </span>
               </div>
-              {connected && (
+              {showTree && (
                 <div className="sb-tree">
                   {databases.map((db) => {
                     const dbOpen = expandedDb === db
@@ -400,8 +560,32 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
         <ImportCsvModal connId={connId} dbType={dbType} database={dbTool.db} initialTable={importTable} onClose={() => setDbTool(null)} />
       )}
       {dbTool?.type === 'er' && <SchemaDiagram connId={connId} database={dbTool.db} schema={dbTool.schema} onClose={() => setDbTool(null)} />}
-      {dbTool?.type === 'backup' && <BackupRestoreModal connId={connId} dbType={dbType} database={dbTool.db} onClose={() => setDbTool(null)} />}
+      {dbTool?.type === 'backup' && (
+        <BackupRestoreModal
+          connId={connId}
+          dbType={dbType}
+          database={dbTool.db}
+          schema={dbTool.schema}
+          table={dbTool.table}
+          scope={dbTool.scope}
+          onClose={() => setDbTool(null)}
+        />
+      )}
       {dbTool?.type === 'sync' && <StructureSyncModal connId={connId} dbType={dbType} database={dbTool.db} onClose={() => setDbTool(null)} />}
+
+      {nameModal && <NamePromptModal title={nameModal.title} onSubmit={nameModal.onSubmit} onClose={() => setNameModal(null)} />}
+      {createTableModal && (
+        <CreateTableModal
+          onSubmit={async (table, columns) => {
+            await api.createTable(connId, createTableModal.db, createTableModal.schema, table, columns)
+            await refreshTables(createTableModal.db, createTableModal.schema)
+          }}
+          onClose={() => setCreateTableModal(null)}
+        />
+      )}
+
+      {obsTool === 'sessions' && <SessionsMonitor connId={connId} onClose={() => setObsTool(null)} />}
+      {obsTool === 'stats' && <StatsDashboard connId={connId} onClose={() => setObsTool(null)} />}
     </div>
   )
 }

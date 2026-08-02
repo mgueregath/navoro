@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FiInfo } from 'react-icons/fi'
 import { api, config, STANDALONE, normalizeType, KV_ENGINES, IS_MAC } from './api'
 import { useTranslation } from './i18n'
 import Sidebar from './components/Sidebar'
@@ -8,6 +9,7 @@ import DetailsPanel from './components/DetailsPanel'
 import VaultGate from './components/VaultGate'
 import EmbeddedConnectForm from './components/EmbeddedConnectForm'
 import ThemeToggle from './components/ThemeToggle'
+import AboutModal from './components/AboutModal'
 import Logo from './components/Logo'
 import './App.css'
 
@@ -45,6 +47,7 @@ export default function App() {
   // triggers a re-render, since the portal target must exist before anyone
   // can portal into it.
   const [tabsSlot, setTabsSlot] = useState(null)
+  const [aboutOpen, setAboutOpen] = useState(false)
 
   useEffect(() => {
     if (STANDALONE) {
@@ -124,9 +127,15 @@ export default function App() {
           <Logo height={30} />
         </div>
         <div className="titlebar-tabs-slot" ref={setTabsSlot} />
+        {STANDALONE && (
+          <button className="btn" onClick={() => setAboutOpen(true)} title={t('about.openButton')}>
+            <FiInfo />
+          </button>
+        )}
         <ThemeToggle />
       </div>
       <div id="app-root">{body}</div>
+      {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
     </div>
   )
 }

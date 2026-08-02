@@ -47,19 +47,22 @@ type vaultFile struct {
 }
 
 // Store persists the vault salt/test and the encrypted connection list under
-// a config directory (~/.condui/navoro by default).
+// a config directory (~/.condui/<dirName>).
 type Store struct {
 	mu      sync.Mutex
 	dir     string
 }
 
-// NewStore creates a Store rooted at ~/.condui/navoro.
-func NewStore() (*Store, error) {
+// NewStore creates a Store rooted at ~/.condui/<dirName>. Callers pass a
+// different dirName for dev builds (see main.dataDirName) so a `go run .`
+// session never touches the vault/connections a packaged install already
+// has on disk.
+func NewStore(dirName string) (*Store, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(home, ".condui", "navoro")
+	dir := filepath.Join(home, ".condui", dirName)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}

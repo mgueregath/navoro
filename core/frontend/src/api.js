@@ -229,6 +229,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ConnID: connId, Username: username, Privilege: privilege, DB: db, Schema: schema, Table: table }),
     }),
+
+  // app updates (standalone builds only — see app_update.go)
+  appVersion: () => request('/update-api/version'),
+  checkForUpdates: () => request('/update-api/check', { method: 'POST' }),
 }
 
 // Engines with their own browsing paradigm (key browser) instead of the

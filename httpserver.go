@@ -561,6 +561,18 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 		jsonOK(w, map[string]bool{"ok": true})
 	})
 
+	// ── Updates ────────────────────────────────────────────────────────
+	mux.HandleFunc("/update-api/version", func(w http.ResponseWriter, r *http.Request) {
+		jsonOK(w, map[string]string{"version": a.GetAppVersion()})
+	})
+	mux.HandleFunc("/update-api/check", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.CheckForUpdates(); err != nil {
+			jsonErr(w, err, 500)
+			return
+		}
+		jsonOK(w, map[string]bool{"ok": true})
+	})
+
 	return mux, nil
 }
 

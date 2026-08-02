@@ -15,10 +15,14 @@ type App struct {
 
 	masterKeyMu sync.RWMutex
 	masterKey   []byte
+
+	// appVersion is set from main.currentVersion once at startup, so the
+	// frontend can display it without hardcoding it.
+	appVersion string
 }
 
 func NewApp() *App {
-	store, err := vault.NewStore()
+	store, err := vault.NewStore(dataDirName())
 	if err != nil {
 		panic(err)
 	}
@@ -26,6 +30,18 @@ func NewApp() *App {
 		store:   store,
 		manager: core.NewManager(),
 	}
+}
+
+// dataDirName picks the ~/.condui subdirectory the vault/connections live
+// in: "navoro-dev" for dev builds (currentVersion left at its "dev"
+// default, see main.go), "navoro" for release builds. Keeps a `go run .`
+// session from reading or corrupting the data a packaged install already
+// has on disk when both run side by side.
+func dataDirName() string {
+	if currentVersion == "dev" {
+		return "navoro-dev"
+	}
+	return "navoro"
 }
 
 func (a *App) getMasterKey() []byte {

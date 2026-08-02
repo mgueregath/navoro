@@ -1,5 +1,11 @@
 ![navoro](docs/brand/navoro-lockup.svg)
 
+![License](https://img.shields.io/badge/license-AGPL--3.0-purple)
+![Go](https://img.shields.io/badge/backend-Go-00ADD8)
+![React](https://img.shields.io/badge/frontend-React-61DAFB)
+![Wails](https://img.shields.io/badge/desktop-Wails%20v3-red)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-green)
+
 A multi-engine database explorer with a React UI, running either as its own standalone desktop app (Wails3) or
 embedded inside [condui](https://github.com/mgueregath/condui) as a private git submodule at
 `ssh-gui/backend/dbexplorer`.
@@ -141,5 +147,16 @@ Full brand manual: `Design navoro.pdf`.
 
 ## Status
 
-Not intended to be used as a general-purpose standalone product outside of condui/navoro's own distribution —
-this is a private module.
+The standalone desktop app (this repo) is released independently — see [Releasing](docs/RELEASING.md) for how
+tagged builds ship for Windows, macOS and Linux with an in-app updater. It's also still embedded inside condui
+as a submodule, sharing the same `core/` backend and React frontend in both modes.
+
+## License
+
+navoro is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE).
+
+Commercial licensing may be available separately.
+
+## Trademark
+
+The navoro name, logo and visual identity are not included under the software license.

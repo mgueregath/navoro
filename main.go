@@ -2,10 +2,23 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
+
+// currentVersion is overridden at release build time via
+// -ldflags "-X main.currentVersion=X.Y.Z" (see build/*/Taskfile.yml). Dev
+// builds report "dev", which the GitHub provider always treats as
+// out-of-date, so "Check for Updates" is exercisable locally too.
+var currentVersion = "dev"
+
+// updateRepo is the GitHub repository (owner/name) that release tags and
+// update assets are published to. See .github/workflows/release.yml.
+const updateRepo = "mgueregath/navoro"
 
 func main() {
 	app := NewApp()
@@ -19,14 +32,34 @@ func main() {
 		panic(fmt.Errorf("navoro: %w", err))
 	}
 
+	appName := "navoro"
+	if currentVersion == "dev" {
+		appName = "navoro (dev)"
+	}
+
 	a := application.New(application.Options{
-		Name:        "navoro",
+		Name:        appName,
 		Description: "Standalone database explorer",
 		Mac: application.MacOptions{
 			ActivationPolicy: application.ActivationPolicyRegular,
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 	})
+
+	gh, err := github.New(github.Config{
+		Repository:    updateRepo,
+		ChecksumAsset: "SHA256SUMS",
+	})
+	if err != nil {
+		log.Fatalf("github.New: %v", err)
+	}
+	if err := a.Updater.Init(updater.Config{
+		CurrentVersion: currentVersion,
+		Providers:      []updater.Provider{gh},
+	}); err != nil {
+		log.Fatalf("Updater.Init: %v", err)
+	}
+	app.appVersion = currentVersion
 
 	// FRONTEND_DEVSERVER_URL is the exact env var Wails itself reads
 	// (internal/assetserver.GetDevServerURL) and sets when the app is
@@ -42,7 +75,7 @@ func main() {
 	}
 
 	win := a.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "navoro",
+		Title:            appName,
 		URL:              windowURL,
 		Width:            1400,
 		Height:           900,

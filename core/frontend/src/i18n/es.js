@@ -324,4 +324,13 @@ export default {
 
   // EmbeddedConnectForm.jsx (connect button, shared visual weight with common.connect)
   'embeddedConnect.connecting': 'Conectando…',
+
+  // AboutModal.jsx
+  'about.openButton': 'Acerca de Navoro',
+  'about.tagline': 'Explorador de bases de datos independiente',
+  'about.version': 'Versión {{version}}',
+  'about.checkForUpdates': 'Buscar actualizaciones',
+  'about.checking': 'Buscando…',
+  'about.updateWindowOpened': 'Revisa la ventana de actualización para continuar.',
+  'about.developedBy': 'Desarrollado por',
 }

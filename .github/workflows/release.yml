@@ -1,0 +1,364 @@
+name: Release
+
+# Builds macOS, Windows and Linux desktop artifacts and publishes them to a
+# GitHub Release whenever a version tag is pushed.
+#
+# Optional repository secrets — every signing/notarization step below is
+# skipped (and the app ships ad-hoc-signed / unsigned) until these are set:
+#
+#   MACOS_CERTIFICATE_P12       base64-encoded Developer ID Application .p12
+#   MACOS_CERTIFICATE_PASSWORD  password for the .p12 above
+#   MACOS_KEYCHAIN_PASSWORD     arbitrary password for the throwaway CI keychain
+#   MACOS_SIGN_IDENTITY         e.g. "Developer ID Application: Name (TEAMID)"
+#   APPLE_ID                    Apple ID used for notarization
+#   APPLE_TEAM_ID                Apple Developer Team ID
+#   APPLE_APP_SPECIFIC_PASSWORD  app-specific password for notarytool
+#
+#   SIGNPATH_API_TOKEN
+#   SIGNPATH_ORGANIZATION_ID
+#   SIGNPATH_PROJECT_SLUG
+#   SIGNPATH_SIGNING_POLICY_SLUG
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+env:
+  GO_VERSION: "1.25"
+  NODE_VERSION: "22"
+  WAILS3_VERSION: "v3.0.0-alpha.98-tui"
+
+jobs:
+  build-macos:
+    name: Build macOS (universal)
+    runs-on: macos-14
+    env:
+      MACOS_SIGNING_ENABLED: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: core/frontend/package-lock.json
+
+      - name: Install wails3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS3_VERSION }}
+
+      - name: Install create-dmg
+        run: brew install create-dmg
+
+      - name: Build universal .app bundle
+        run: wails3 task darwin:package:universal
+
+      - name: Import signing certificate
+        if: ${{ env.MACOS_SIGNING_ENABLED == 'true' }}
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/navoro-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/certificate.p12"
+
+          echo "$MACOS_CERTIFICATE_P12" | base64 --decode -o "$CERT_PATH"
+
+          security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+          security import "$CERT_PATH" -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed 's/"//g')
+          security default-keychain -s "$KEYCHAIN"
+
+      - name: Codesign app bundle
+        if: ${{ env.MACOS_SIGNING_ENABLED == 'true' }}
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          APP_PATH="bin/navoro.app"
+
+          codesign \
+            --force --deep --options runtime --timestamp \
+            --entitlements scripts/entitlements.plist \
+            --sign "$MACOS_SIGN_IDENTITY" \
+            "$APP_PATH"
+
+          codesign --verify --verbose --deep --strict "$APP_PATH"
+
+      - name: Notarize app bundle
+        if: ${{ env.MACOS_SIGNING_ENABLED == 'true' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APP_PATH="bin/navoro.app"
+          ZIP_PATH="$RUNNER_TEMP/Navoro.zip"
+
+          ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
+
+          xcrun notarytool submit "$ZIP_PATH" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --wait
+
+          xcrun stapler staple "$APP_PATH"
+          xcrun stapler validate "$APP_PATH"
+
+      # In-app updater asset (see app_update.go / main.go): a zipped copy of
+      # the .app bundle — signed+notarized+stapled when signing secrets are
+      # present, ad-hoc-signed otherwise (Taskfile's `codesign:adhoc`
+      # default). The updater only knows how to unpack .zip/.tar.gz — it
+      # can't mount a DMG — so this ships alongside it. Named with both arch
+      # tokens since the app is a universal binary and the default asset
+      # matcher looks for GOARCH ("amd64"/"arm64") as a filename substring.
+      - name: Zip app bundle for in-app updater
+        run: |
+          set -euo pipefail
+          APP_PATH="bin/navoro.app"
+          mkdir -p dist
+          ditto -c -k --keepParent "$APP_PATH" "dist/Navoro-darwin-arm64-amd64.app.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-update-zip
+          path: dist/Navoro-darwin-arm64-amd64.app.zip
+          if-no-files-found: error
+
+      - name: Create DMG
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APP_PATH="bin/navoro.app"
+          DMG_WORK="$RUNNER_TEMP/dmg-work"
+          DMG_PATH="dist/Navoro-mac.dmg"
+
+          mkdir -p dist "$DMG_WORK"
+          cp -R "$APP_PATH" "$DMG_WORK/"
+
+          create-dmg \
+            --volname "Navoro Installer" \
+            --window-pos 200 120 \
+            --window-size 600 400 \
+            --icon-size 110 \
+            --icon "navoro.app" 150 190 \
+            --app-drop-link 430 190 \
+            "$DMG_PATH" \
+            "$DMG_WORK"
+
+          if [ "$MACOS_SIGNING_ENABLED" = "true" ]; then
+            codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" "$DMG_PATH"
+
+            xcrun notarytool submit "$DMG_PATH" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --wait
+
+            xcrun stapler staple "$DMG_PATH"
+            xcrun stapler validate "$DMG_PATH"
+            spctl -a -vvv --type install "$DMG_PATH"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist/Navoro-mac.dmg
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    env:
+      # `secrets` isn't usable directly in step `if:` conditions, so it's
+      # mapped through a job-level env var here instead.
+      SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: core/frontend/package-lock.json
+
+      - name: Install wails3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS3_VERSION }}
+
+      - name: Install NSIS
+        run: |
+          choco install nsis -y
+          echo "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build NSIS installer
+        run: wails3 task windows:package ARCH=amd64
+
+      - name: Stage unsigned installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "bin/navoro-amd64-installer.exe" "dist/Navoro-windows-x64.exe"
+
+      # In-app updater asset (see app_update.go / main.go): the bare .exe
+      # produced by `windows:package` before NSIS wraps it into an
+      # installer. The updater swaps a single running executable in place —
+      # it doesn't run an installer — so this ships alongside the NSIS
+      # installer used for fresh installs. Ships unsigned for now, same as
+      # the installer above.
+      - name: Stage portable binary for in-app updater
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "bin/navoro.exe" "dist/Navoro-windows-amd64-update.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-update-exe
+          path: dist/Navoro-windows-amd64-update.exe
+          if-no-files-found: error
+
+      # Signs the installer with SignPath once the SignPath Foundation OSS
+      # application is approved and these secrets are populated. Until then
+      # this step is skipped and the unsigned installer above ships as-is.
+      - name: Upload unsigned installer for SignPath
+        if: ${{ env.SIGNPATH_ENABLED == 'true' }}
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-unsigned
+          path: dist/Navoro-windows-x64.exe
+
+      - name: Submit signing request to SignPath
+        if: ${{ env.SIGNPATH_ENABLED == 'true' }}
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+
+      - name: Replace with signed installer
+        if: ${{ env.SIGNPATH_ENABLED == 'true' }}
+        shell: bash
+        run: cp dist-signed/Navoro-windows-x64.exe dist/Navoro-windows-x64.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/Navoro-windows-x64.exe
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux (x64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: core/frontend/package-lock.json
+
+      # Must run before installing wails3 CLI: `go install` compiles the CLI
+      # itself, which needs gtk4/webkitgtk-6.0 headers via cgo/pkg-config.
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config gcc libc6-dev \
+            libgtk-4-dev libwebkitgtk-6.0-dev \
+            libfuse2t64 || sudo apt-get install -y libfuse2
+
+      - name: Install wails3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS3_VERSION }}
+
+      - name: Build packages (AppImage, deb, rpm)
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: wails3 task linux:package
+
+      - name: Stage artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp bin/*.AppImage dist/Navoro-linux-x64.AppImage
+          cp bin/*.deb dist/Navoro-linux-x64.deb
+          cp bin/*.rpm dist/Navoro-linux-x64.rpm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/Navoro-linux-x64.AppImage
+            dist/Navoro-linux-x64.deb
+            dist/Navoro-linux-x64.rpm
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # SHA256SUMS lets the in-app updater (github.Config.ChecksumAsset, see
+      # main.go) verify the bytes it downloads. Only the update assets are
+      # listed — the DMG/NSIS installer are fresh-install-only and never
+      # fetched by the updater — but hashing whatever landed in dist/ keeps
+      # this from silently going stale if a filename changes.
+      - name: Generate SHA256SUMS
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Navoro ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/Navoro-mac.dmg
+            dist/Navoro-darwin-arm64-amd64.app.zip
+            dist/Navoro-windows-x64.exe
+            dist/Navoro-windows-amd64-update.exe
+            dist/Navoro-linux-x64.AppImage
+            dist/Navoro-linux-x64.deb
+            dist/Navoro-linux-x64.rpm
+            dist/SHA256SUMS

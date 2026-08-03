@@ -41,6 +41,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Debug signing secret presence
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+        run: |
+          echo "MACOS_SIGNING_ENABLED (job env) = $MACOS_SIGNING_ENABLED"
+          echo "MACOS_CERTIFICATE_P12 length = ${#MACOS_CERTIFICATE_P12}"
+
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}

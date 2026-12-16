@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { FiCircle, FiX } from 'react-icons/fi'
 import { useTranslation } from '../i18n'
 
 // Simple force-directed layout (repulsion + spring edges + centering),
@@ -217,7 +218,7 @@ export default function GraphView({ graph }) {
             )
           })}
           {nodes.map((n) => {
-            const label = n.labels?.[0] || '(sin label)'
+            const label = n.labels?.[0] || t('graphView.unlabeled')
             const color = colorFor(label)
             const radius = 14 + Math.min(10, (degree.get(n.id) || 0) * 1.5)
             return (
@@ -240,10 +241,10 @@ export default function GraphView({ graph }) {
       {selected && (
         <div className="graph-details">
           <div className="graph-details-head">
-            <span style={{ color: colorFor(selected.labels?.[0]) }}>●</span>
-            {selected.labels?.join(', ') || '(sin label)'}
-            <button className="graph-details-close" onClick={() => setSelected(null)}>
-              ×
+            <FiCircle size={10} fill="currentColor" color={colorFor(selected.labels?.[0])} aria-hidden="true" />
+            {selected.labels?.join(', ') || t('graphView.unlabeled')}
+            <button className="graph-details-close" title={t('common.close')} onClick={() => setSelected(null)}>
+              <FiX aria-hidden="true" />
             </button>
           </div>
           <table className="grid">

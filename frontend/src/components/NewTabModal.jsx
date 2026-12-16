@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import Select from './Select'
 import { useTranslation } from '../i18n'
 
 // Lets the user pick which (already open) connection a new query tab
@@ -60,33 +61,33 @@ export default function NewTabModal({ connections, defaultConnId, onCreate, onCl
         <h2 className="font-brand">{t('workspace.newTabTitle')}</h2>
 
         <label className="label">{t('workspace.newTabConnection')}</label>
-        <select className="input" value={connId} onChange={(e) => setConnId(e.target.value)}>
+        <Select label={t('workspace.newTabConnection')} className="input" value={connId} onChange={setConnId}>
           {connections.map((c) => (
             <option key={c.connId} value={c.connId}>
               {c.label} ({c.dbType})
             </option>
           ))}
-        </select>
+        </Select>
 
         <label className="label">{t('topBar.selectDatabase')}</label>
-        <select className="input" value={db} onChange={(e) => setDb(e.target.value)} disabled={loading}>
+        <Select label={t('topBar.selectDatabase')} className="input" value={db} onChange={setDb} disabled={loading}>
           {databases.map((d) => (
             <option key={d} value={d}>
               {d}
             </option>
           ))}
-        </select>
+        </Select>
 
         {needsSchemaChoice && (
           <>
             <label className="label">{t('workspace.newTabSchema')}</label>
-            <select className="input" value={schema} onChange={(e) => setSchema(e.target.value)}>
+            <Select label={t('workspace.newTabSchema')} className="input" value={schema} onChange={setSchema}>
               {schemas.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
               ))}
-            </select>
+            </Select>
           </>
         )}
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, normalizeType } from '../api'
 import { qualifiedTable, quoteIdent, splitStatements } from '../sql'
+import Select from './Select'
 import { useTranslation } from '../i18n'
 
 const MAX_TABLES = 60
@@ -148,14 +149,14 @@ export default function StructureSyncModal({ connId, dbType, database, onClose }
         {!targetConnId && (
           <>
             <label className="label">{t('structureSync.targetConnection')}</label>
-            <select className="input" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+            <Select label={t('structureSync.targetConnection')} className="input" value={targetId} onChange={setTargetId}>
               <option value="">{t('structureSync.selectPlaceholder')}</option>
               {connections.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} ({c.dbType})
                 </option>
               ))}
-            </select>
+            </Select>
             <button className="btn btn-primary" style={{ width: '100%' }} disabled={busy || !targetId} onClick={connectTarget}>
               {busy ? t('app.connecting') : t('common.connect')}
             </button>
@@ -165,13 +166,13 @@ export default function StructureSyncModal({ connId, dbType, database, onClose }
         {targetConnId && (
           <>
             <label className="label">{t('structureSync.targetDatabase')}</label>
-            <select className="input" value={targetDb} onChange={(e) => setTargetDb(e.target.value)}>
+            <Select label={t('structureSync.targetDatabase')} className="input" value={targetDb} onChange={setTargetDb}>
               {targetDatabases.map((d) => (
                 <option key={d} value={d}>
                   {d}
                 </option>
               ))}
-            </select>
+            </Select>
             <button className="btn btn-primary" style={{ width: '100%' }} disabled={busy || !targetDb} onClick={compare}>
               {busy ? t('structureSync.comparing') : t('structureSync.compareButton')}
             </button>

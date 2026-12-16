@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { FiArchive, FiActivity, FiBarChart2, FiUsers } from 'react-icons/fi'
+import { FiArchive, FiActivity, FiBarChart2, FiUsers, FiTrash2 } from 'react-icons/fi'
 import { api } from '../api'
+import Select from './Select'
 import { useTranslation } from '../i18n'
 import NamePromptModal from './NamePromptModal'
 import BackupRestoreModal from './BackupRestoreModal'
@@ -110,13 +111,13 @@ export default function KeyBrowser({ workspace, onDisconnect }) {
           </span>
           <span className="topbar-type">redis</span>
         </div>
-        <select className="input topbar-dbsel" value={database} onChange={(e) => setDatabase(e.target.value)}>
+        <Select label={t('topBar.selectDatabase')} className="input topbar-dbsel" value={database} onChange={setDatabase}>
           {databases.map((d) => (
             <option key={d} value={d}>
               db{d}
             </option>
           ))}
-        </select>
+        </Select>
         {capabilities?.createDatabase && (
           <button className="btn" onClick={() => setCreatingDb(true)}>
             {t('sidebar.createDatabase')}
@@ -179,7 +180,7 @@ export default function KeyBrowser({ workspace, onDisconnect }) {
                   deleteKey(k)
                 }}
               >
-                ✕
+                <FiTrash2 title={t('common.delete')} />
               </span>
             </div>
           ))}

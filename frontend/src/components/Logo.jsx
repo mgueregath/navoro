@@ -1,4 +1,4 @@
-import logoSrc from '../assets/navoro-logo-horizontal.png'
+import logoSrc from '../assets/navoro-lockup.svg'
 
 const ASPECT_RATIO = 300 / 80 // native navoro-logo-horizontal.png dimensions
 

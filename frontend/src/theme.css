@@ -295,3 +295,81 @@ button {
 .about-close-btn {
   width: 100%;
 }
+
+.app-select,
+.select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  min-width: 0;
+}
+
+.app-select {
+  appearance: none;
+}
+
+.app-select:hover:not(:disabled),
+.app-select[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+
+.app-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.app-select > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-select svg,
+.select-option svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.app-select[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+.select-menu {
+  position: fixed;
+  z-index: 300;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(18, 35, 63, 0.22);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.select-option {
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.select-option.active {
+  background: var(--surface-2);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.select-option[aria-selected='true'] {
+  font-weight: 600;
+}
+
+
+.select-option svg {
+  color: var(--accent);
+}

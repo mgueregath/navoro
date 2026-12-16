@@ -1,9 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { FiArrowRight, FiX } from 'react-icons/fi'
+import { TbTable } from 'react-icons/tb'
 import { api } from '../api'
 import { useTranslation } from '../i18n'
 
+const DEFAULT_WIDTH = 280
+const MIN_WIDTH = 200
+const MAX_WIDTH = 560
+
 export default function DetailsPanel({ selection, onClose }) {
   const { t } = useTranslation()
+  const [width, setWidth] = useState(DEFAULT_WIDTH)
+  const [dragging, setDragging] = useState(false)
+  const dragOrigin = useRef(null)
+  const resize = (next) => setWidth(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(next))))
   const [tab, setTab] = useState('table')
   const [columns, setColumns] = useState([])
   const [indexes, setIndexes] = useState([])
@@ -29,13 +39,47 @@ export default function DetailsPanel({ selection, onClose }) {
   if (!selection) return null
 
   return (
-    <div id="details-panel">
+    <div id="details-panel" style={{ width }}>
+      <div
+        className="details-resizer"
+        data-dragging={dragging}
+        role="separator"
+        aria-label={t('detailsPanel.resize')}
+        aria-orientation="vertical"
+        aria-valuemin={MIN_WIDTH}
+        aria-valuemax={MAX_WIDTH}
+        aria-valuenow={width}
+        aria-valuetext={`${width} px`}
+        tabIndex={0}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || !event.isPrimary) return
+          event.preventDefault()
+          event.currentTarget.setPointerCapture(event.pointerId)
+          dragOrigin.current = { x: event.clientX, width }
+          setDragging(true)
+        }}
+        onPointerMove={(event) => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+          const start = dragOrigin.current
+          if (start) resize(start.width + start.x - event.clientX)
+        }}
+        onLostPointerCapture={() => {
+          dragOrigin.current = null
+          setDragging(false)
+        }}
+        onDoubleClick={() => resize(DEFAULT_WIDTH)}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          event.preventDefault()
+          resize(width + (event.key === 'ArrowLeft' ? 16 : -16))
+        }}
+      />
       <div className="details-header">
         <span className="font-brand" style={{ fontWeight: 600 }}>
           {t('detailsPanel.title')}
         </span>
-        <button className="btn" style={{ padding: '2px 8px' }} onClick={onClose}>
-          ✕
+        <button className="btn" style={{ padding: '2px 8px' }} onClick={onClose} title={t('common.close')}>
+          <FiX aria-hidden="true" />
         </button>
       </div>
       <div className="details-tabs">
@@ -49,7 +93,7 @@ export default function DetailsPanel({ selection, onClose }) {
 
       <div className="details-body">
         <div className="details-title">
-          <span className="details-icon">▤</span>
+          <span className="details-icon"><TbTable size={16} aria-hidden="true" /></span>
           <div>
             <div style={{ fontWeight: 600 }}>{selection.table}</div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{t('detailsPanel.tableLabel')}</div>
@@ -89,7 +133,7 @@ export default function DetailsPanel({ selection, onClose }) {
               <div className="details-row" key={fk.name + fk.column}>
                 <span>{fk.column}</span>
                 <span className="details-row-meta">
-                  → {fk.refTable}.{fk.refColumn}
+                  <FiArrowRight aria-hidden="true" /> {fk.refTable}.{fk.refColumn}
                 </span>
               </div>
             ))}

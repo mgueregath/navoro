@@ -8,10 +8,20 @@ const dictionaries = { es }
 const DEFAULT_LOCALE = 'es'
 const STORAGE_KEY = 'navoro:locale'
 
+function translate(locale, key, vars) {
+  const message = dictionaries[locale]?.[key] ?? dictionaries[DEFAULT_LOCALE][key]
+  if (typeof message !== 'string') {
+    console.warn('[i18n] Missing translation', { locale, key })
+    return dictionaries[DEFAULT_LOCALE]['common.missingTranslation']
+  }
+  if (!vars) return message
+  return message.replace(/{{(\w+)}}/g, (token, name) => Object.hasOwn(vars, name) ? vars[name] : token)
+}
+
 const I18nContext = createContext({
   locale: DEFAULT_LOCALE,
   locales: Object.keys(dictionaries),
-  t: (key) => key,
+  t: (key, vars) => translate(DEFAULT_LOCALE, key, vars),
   setLocale: () => {},
 })
 
@@ -27,16 +37,7 @@ export function I18nProvider({ children }) {
     localStorage.setItem(STORAGE_KEY, l)
   }, [])
 
-  const t = useCallback(
-    (key, vars) => {
-      let str = dictionaries[locale]?.[key] ?? dictionaries[DEFAULT_LOCALE][key] ?? key
-      if (vars) {
-        for (const [k, v] of Object.entries(vars)) str = str.replaceAll(`{{${k}}}`, v)
-      }
-      return str
-    },
-    [locale],
-  )
+  const t = useCallback((key, vars) => translate(locale, key, vars), [locale])
 
   const value = useMemo(() => ({ locale, locales: Object.keys(dictionaries), t, setLocale }), [locale, t, setLocale])
 

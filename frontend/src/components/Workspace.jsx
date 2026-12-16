@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { FiPlay, FiSquare, FiLogOut } from 'react-icons/fi'
-import { TbDatabase, TbSchema, TbTable } from 'react-icons/tb'
+import { FiPlay, FiSquare, FiLogOut, FiPlus, FiX } from 'react-icons/fi'
+import { RiDatabase2Line, RiArchiveDrawerLine, RiTableView } from 'react-icons/ri'
 import { api } from '../api'
+import Select from './Select'
 import { useTranslation } from '../i18n'
 import { applyOrderBy, stripOrderBy } from '../sql'
 import QueryEditor from './QueryEditor'
@@ -305,12 +306,12 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
               closeTab(tab.id)
             }}
           >
-            ×
+            <FiX title={t('common.close')} />
           </span>
         </div>
       ))}
       <button className="query-tab-add" onClick={() => setShowNewTab(true)}>
-        +
+        <FiPlus title={t('workspace.newTabTitle')} />
       </button>
     </div>
   )
@@ -331,28 +332,28 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
           <div className="query-toolbar">
             {activeTab.tableCtx ? (
               <span className="query-ctx-breadcrumb">
-                <TbDatabase size={12} />
+                <RiDatabase2Line size={12} />
                 {activeTab.tableCtx.db}
                 {activeTab.tableCtx.schema && (
                   <>
                     <span className="query-ctx-sep">/</span>
-                    <TbSchema size={12} />
+                    <RiArchiveDrawerLine size={12} />
                     {activeTab.tableCtx.schema}
                   </>
                 )}
                 <span className="query-ctx-sep">/</span>
-                <TbTable size={12} />
+                <RiTableView size={12} />
                 {activeTab.tableCtx.table}
               </span>
             ) : (
-              <select className="input query-ctx-dbsel" value={activeTab.db} onChange={(e) => setActiveDb(e.target.value)}>
+              <Select label={t('topBar.selectDatabase')} className="input query-ctx-dbsel" value={activeTab.db} onChange={setActiveDb}>
                 <option value="">{t('topBar.selectDatabase')}</option>
                 {databases.map((d) => (
                   <option key={d} value={d}>
                     {d}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
 
             {running ? (
@@ -382,32 +383,34 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
               </button>
             )}
           </div>
-          <QueryEditor
-            value={activeTab.sql}
-            onChange={(v) => updateTab(activeTab.id, { sql: v })}
-            onRun={run}
-            running={running}
-            schema={schemaCompletion}
-          />
-          <ResultsPanel
-            result={activeTab.result}
-            error={activeTab.error}
-            elapsedMs={activeTab.elapsedMs}
-            running={running}
-            sortState={activeTab.sortState}
-            onSort={sortByColumn}
-            editable={
-              activeTab.tableCtx && editCols
-                ? {
-                    connId: activeTab.conn.connId,
-                    dbType: activeTab.conn.dbType,
-                    tableCtx: activeTab.tableCtx,
-                    columns: editCols,
-                    onMutated: () => run(),
-                  }
-                : null
-            }
-          />
+          <QuerySplit>
+            <QueryEditor
+              value={activeTab.sql}
+              onChange={(v) => updateTab(activeTab.id, { sql: v })}
+              onRun={run}
+              running={running}
+              schema={schemaCompletion}
+            />
+            <ResultsPanel
+              result={activeTab.result}
+              error={activeTab.error}
+              elapsedMs={activeTab.elapsedMs}
+              running={running}
+              sortState={activeTab.sortState}
+              onSort={sortByColumn}
+              editable={
+                activeTab.tableCtx && editCols
+                  ? {
+                      connId: activeTab.conn.connId,
+                      dbType: activeTab.conn.dbType,
+                      tableCtx: activeTab.tableCtx,
+                      columns: editCols,
+                      onMutated: () => run(),
+                    }
+                  : null
+              }
+            />
+          </QuerySplit>
         </>
       )}
 
@@ -419,6 +422,55 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
           onClose={() => setShowNewTab(false)}
         />
       )}
+    </div>
+  )
+}
+
+function QuerySplit({ children }) {
+  const { t } = useTranslation()
+  const [dragging, setDragging] = useState(false)
+  const [editorPercent, setEditorPercent] = useState(40)
+  const resize = (value) => setEditorPercent(Math.max(15, Math.min(85, Math.round(value))))
+
+  function drag(event) {
+    const handle = event.currentTarget
+    if (!handle.hasPointerCapture(event.pointerId)) return
+    const { top, height } = handle.parentElement.getBoundingClientRect()
+    const available = height - handle.offsetHeight
+    if (available > 0) resize(((event.clientY - top - handle.offsetHeight / 2) / available) * 100)
+  }
+
+  return (
+    <div
+      className="query-split"
+      style={{ gridTemplateRows: `minmax(0, ${editorPercent}fr) 8px minmax(0, ${100 - editorPercent}fr)` }}
+    >
+      {children[0]}
+      <div
+        className="results-resizer"
+        data-dragging={dragging}
+        role="separator"
+        aria-label={t('workspace.resizeResults')}
+        aria-orientation="horizontal"
+        aria-valuemin={15}
+        aria-valuemax={85}
+        aria-valuenow={editorPercent}
+        tabIndex={0}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return
+          event.preventDefault()
+          event.currentTarget.setPointerCapture(event.pointerId)
+          setDragging(true)
+        }}
+        onLostPointerCapture={() => setDragging(false)}
+        onPointerMove={drag}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+          event.preventDefault()
+          resize(editorPercent + (event.key === 'ArrowUp' ? -5 : 5))
+        }}
+      />
+      {children[1]}
     </div>
   )
 }

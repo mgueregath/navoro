@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { FiPlus, FiTrash2, FiLoader } from 'react-icons/fi'
 import { api } from '../api'
+import Select from './Select'
 import { useTranslation } from '../i18n'
 import CreateUserModal from './CreateUserModal'
 
@@ -230,14 +231,14 @@ export default function UsersPanel({ connId }) {
             <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
               <label className="label">{t('usersPanel.customTitle')}</label>
               <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-                <select className="input" style={{ marginBottom: 0, flex: 1 }} value={customDb} onChange={(e) => setCustomDb(e.target.value)}>
+                <Select label={t('usersPanel.chooseDatabase')} className="input" style={{ marginBottom: 0, flex: 1 }} value={customDb} onChange={setCustomDb}>
                   <option value="">{t('usersPanel.chooseDatabase')}</option>
                   {databases.map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <input
                   className="input"
                   style={{ marginBottom: 0, flex: 2 }}

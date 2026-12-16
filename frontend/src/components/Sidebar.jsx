@@ -14,8 +14,10 @@ import {
   FiActivity,
   FiBarChart2,
   FiUsers,
+  FiPlus,
+  FiCircle,
 } from 'react-icons/fi'
-import { TbDatabase, TbSchema, TbTable } from 'react-icons/tb'
+import { RiDatabase2Line, RiArchiveDrawerLine, RiTableView } from 'react-icons/ri'
 import { api, normalizeType, TYPE_COLOR, KV_ENGINES, STANDALONE } from '../api'
 import { useTranslation } from '../i18n'
 import ConnectionModal from './ConnectionModal'
@@ -261,7 +263,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
           ? [
               {
                 label: t('sidebar.createDatabase'),
-                icon: <TbDatabase />,
+                icon: <RiDatabase2Line />,
                 onClick: () =>
                   setNameModal({
                     title: t('sidebar.createDatabase'),
@@ -338,13 +340,13 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
         { label: t('sidebar.backupDatabase'), icon: <FiArchive />, onClick: () => setDbTool({ type: 'backup', db, scope: 'database' }) },
         ...(STANDALONE ? [{ label: t('common.syncStructure'), icon: <FiRefreshCw />, onClick: () => setDbTool({ type: 'sync', db }) }] : []),
         ...(flat && capabilities?.createTable
-          ? [{ label: t('sidebar.createTable'), icon: <TbTable />, onClick: () => setCreateTableModal({ db, schema: (schemasByDb[db] || [])[0] || '' }) }]
+          ? [{ label: t('sidebar.createTable'), icon: <RiTableView />, onClick: () => setCreateTableModal({ db, schema: (schemasByDb[db] || [])[0] || '' }) }]
           : []),
         ...(!flat && capabilities?.createSchema
           ? [
               {
                 label: t('sidebar.createSchema'),
-                icon: <TbSchema />,
+                icon: <RiArchiveDrawerLine />,
                 onClick: () =>
                   setNameModal({
                     title: t('sidebar.createSchema'),
@@ -371,7 +373,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
         { label: t('common.erDiagram'), icon: <FiShare2 />, onClick: () => setDbTool({ type: 'er', db, schema }) },
         { label: t('sidebar.backupSchema'), icon: <FiArchive />, onClick: () => setDbTool({ type: 'backup', db, schema, scope: 'schema' }) },
         ...(capabilities?.createTable
-          ? [{ label: t('sidebar.createTable'), icon: <TbTable />, onClick: () => setCreateTableModal({ db, schema }) }]
+          ? [{ label: t('sidebar.createTable'), icon: <RiTableView />, onClick: () => setCreateTableModal({ db, schema }) }]
           : []),
         ...(capabilities?.dropSchema ? [{ separator: true }, { label: t('sidebar.dropSchema'), icon: <FiTrash2 />, danger: true, onClick: () => dropSchema(db, schema) }] : []),
       ],
@@ -385,7 +387,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: t('sidebar.openTable'), icon: <TbTable />, onClick: () => onTableOpen({ connId, db, schema, table }) },
+        { label: t('sidebar.openTable'), icon: <RiTableView />, onClick: () => onTableOpen({ connId, db, schema, table }) },
         {
           label: t('sidebar.importCsvToTable'),
           icon: <FiUpload />,
@@ -405,7 +407,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
   return (
     <div id="conn-sb">
       <button className="btn btn-primary sb-new" onClick={() => setModalOpen(true)}>
-        {t('sidebar.newConnection')}
+        <FiPlus size={14} aria-hidden="true" /> {t('sidebar.newConnection')}
       </button>
       <div className="sb-section-title">{t('sidebar.connectionsTitle')}</div>
       <div className="sb-list">
@@ -426,7 +428,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                   <EngineIcon type={nt} size={14} />
                 </span>
                 <span className="sb-conn-name">{c.name}</span>
-                {isConnected && <span className="sb-conn-status-dot" title={t('common.connect')} />}
+                {isConnected && <FiCircle fill="currentColor" className="sb-conn-status-dot" title={t('common.connected')} />}
                 <span
                   className="sb-conn-del"
                   onClick={(e) => {
@@ -434,7 +436,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                     deleteConnection(c)
                   }}
                 >
-                  ✕
+                  <FiTrash2 title={t('sidebar.deleteConnection')} />
                 </span>
               </div>
               {showTree && (
@@ -457,7 +459,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                             )}
                           </span>
                           <span className="sb-node-icon">
-                            <TbDatabase size={13} />
+                            <RiDatabase2Line size={13} />
                           </span>
                           <span className="sb-node-label">{db}</span>
                         </div>
@@ -472,7 +474,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                                 onContextMenu={(e) => openTableMenu(e, db, schemas[0] || '', t)}
                               >
                                 <span className="sb-node-icon">
-                                  <TbTable size={13} />
+                                  <RiTableView size={13} />
                                 </span>
                                 <span className="sb-node-label">{t}</span>
                               </div>
@@ -501,7 +503,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                                     )}
                                   </span>
                                   <span className="sb-node-icon">
-                                    <TbSchema size={13} />
+                                    <RiArchiveDrawerLine size={13} />
                                   </span>
                                   <span className="sb-node-label">{sch}</span>
                                 </div>
@@ -515,7 +517,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                                       onContextMenu={(e) => openTableMenu(e, db, sch, t)}
                                     >
                                       <span className="sb-node-icon">
-                                        <TbTable size={13} />
+                                        <RiTableView size={13} />
                                       </span>
                                       <span className="sb-node-label">{t}</span>
                                     </div>

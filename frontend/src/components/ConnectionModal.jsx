@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { FiZap, FiLoader } from 'react-icons/fi'
 import { api, TYPE_LABEL } from '../api'
+import Select from './Select'
 import { useTranslation } from '../i18n'
 
 const DEFAULT_PORTS = {
@@ -141,13 +142,13 @@ export default function ConnectionModal({ onClose, onSaved, initial }) {
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('connectionModal.namePlaceholder')} />
 
         <label className="label">{t('connectionModal.type')}</label>
-        <select className="input" value={dbType} onChange={(e) => onTypeChange(e.target.value)}>
+        <Select label={t('connectionModal.type')} className="input" value={dbType} onChange={onTypeChange}>
           {Object.entries(TYPE_LABEL).map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>
           ))}
-        </select>
+        </Select>
 
         {isSqlite ? (
           <>
@@ -201,10 +202,10 @@ export default function ConnectionModal({ onClose, onSaved, initial }) {
                 <label className="label">{t('connectionModal.sshUsername')}</label>
                 <input className="input" value={tUser} onChange={(e) => setTUser(e.target.value)} />
                 <label className="label">{t('connectionModal.authentication')}</label>
-                <select className="input" value={tAuth} onChange={(e) => setTAuth(e.target.value)}>
+                <Select label={t('connectionModal.authentication')} className="input" value={tAuth} onChange={setTAuth}>
                   <option value="password">{t('common.password')}</option>
                   <option value="private_key">{t('connectionModal.privateKey')}</option>
-                </select>
+                </Select>
                 {tAuth === 'password' ? (
                   <input
                     className="input"

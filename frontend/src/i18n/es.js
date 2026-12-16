@@ -1,7 +1,7 @@
 // Spanish (default) dictionary. Flat, dot-namespaced keys grouped by the
-// component that owns each string — see src/i18n/index.js for the
+// component that owns each string — see src/i18n/index.jsx for the
 // t(key, vars) helper. To add another language: copy this file, translate
-// every value (keep the {{placeholders}}), and register it in index.js's
+// every value (keep the {{placeholders}}), and register it in index.jsx's
 // `dictionaries` map.
 export default {
   // Shared across multiple components
@@ -11,9 +11,11 @@ export default {
   'common.create': 'Crear',
   'common.edit': 'Editar',
   'common.delete': 'Eliminar',
+  'common.missingTranslation': 'Texto no disponible',
   'common.error': 'Error',
   'common.loading': 'Cargando…',
   'common.connect': 'Conectar',
+  'common.connected': 'Conectado',
   'common.disconnect': 'Desconectar',
   'common.testConnection': 'Probar conexión',
   'common.erDiagram': 'Diagrama ER',
@@ -32,7 +34,7 @@ export default {
   'app.selectConnection': 'Selecciona o crea una conexión para empezar.',
 
   // Sidebar.jsx
-  'sidebar.newConnection': '+ Nueva conexión',
+  'sidebar.newConnection': 'Nueva conexión',
   'sidebar.connectionsTitle': 'Conexiones',
   'sidebar.noConnections': 'Sin conexiones guardadas',
   'sidebar.editConnection': 'Editar conexión',
@@ -75,7 +77,7 @@ export default {
   'createTable.columnType': 'Tipo',
   'createTable.nullable': 'Nullable',
   'createTable.primaryKey': 'PK',
-  'createTable.addColumn': '+ Agregar columna',
+  'createTable.addColumn': 'Agregar columna',
   'createTable.removeColumn': 'Quitar',
   'createTable.creating': 'Creando…',
   'createTable.createButton': 'Crear tabla',
@@ -138,7 +140,8 @@ export default {
 
   // Workspace.jsx
   'workspace.queryTabLabel': 'Query {{n}}',
-  'workspace.noTabsHint': 'Sin pestañas abiertas. Abre una tabla desde el árbol o crea una con "+".',
+  'workspace.resizeResults': 'Ajustar altura de los resultados',
+  'workspace.noTabsHint': 'Sin pestañas abiertas. Abre una tabla desde el árbol o usa el botón «Nueva pestaña».',
   'workspace.confirmDisconnect': '¿Desconectar «{{label}}»? Se cerrarán todas las pestañas de esta conexión.',
   'workspace.newTabTitle': 'Nueva pestaña',
   'workspace.newTabConnection': 'Conexión',
@@ -227,6 +230,7 @@ export default {
   'structureSync.applySuccess': 'Script aplicado sin errores.',
 
   // GraphView.jsx
+  'graphView.unlabeled': '(sin etiqueta)',
   'graphView.noNodes': 'Sin nodos para graficar.',
   'graphView.legend': '{{nodes}} nodos · {{edges}} relaciones — arrastra para mover, rueda para zoom, fondo para desplazar',
   'graphView.noProperties': 'Sin propiedades',
@@ -243,6 +247,7 @@ export default {
   'keyBrowser.ttl': 'TTL: {{seconds}}s',
 
   // DetailsPanel.jsx
+  'detailsPanel.resize': 'Ajustar ancho del panel de detalles',
   'detailsPanel.title': 'DETALLES',
   'detailsPanel.tabTable': 'Tabla',
   'detailsPanel.tabInfo': 'Información',

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { FiArrowRight } from 'react-icons/fi'
 import { api } from '../api'
 import { parseCSV, buildInsertSQL } from '../sql'
+import Select from './Select'
 import { useTranslation } from '../i18n'
 
 // CSV → table import. Scoped to relational/CQL Driver engines: uses one
@@ -108,15 +110,15 @@ export default function ImportCsvModal({ connId, dbType, database, initialTable,
             {csvHeader.map((h) => (
               <div key={h} className="import-map-row">
                 <span className="font-mono">{h}</span>
-                <span>→</span>
-                <select className="input" value={colMap[h] || ''} onChange={(e) => setColMap((m) => ({ ...m, [h]: e.target.value }))}>
+                <FiArrowRight aria-hidden="true" />
+                <Select label={h} className="input" value={colMap[h] || ''} onChange={(value) => setColMap((m) => ({ ...m, [h]: value }))}>
                   <option value="">{t('importModal.ignoreOption')}</option>
                   {tableColumns.map((c) => (
                     <option key={c.name} value={c.name}>
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             ))}
 

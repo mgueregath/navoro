@@ -1,4 +1,4 @@
-package main
+package backend
 
 import (
 	"sync"
@@ -21,14 +21,15 @@ type App struct {
 	appVersion string
 }
 
-func NewApp() *App {
-	store, err := vault.NewStore(dataDirName())
+func NewApp(currentVersion string) *App {
+	store, err := vault.NewStore(dataDirName(currentVersion))
 	if err != nil {
 		panic(err)
 	}
 	return &App{
-		store:   store,
-		manager: core.NewManager(),
+		appVersion: currentVersion,
+		store:      store,
+		manager:    core.NewManager(),
 	}
 }
 
@@ -37,7 +38,7 @@ func NewApp() *App {
 // default, see main.go), "navoro" for release builds. Keeps a `go run .`
 // session from reading or corrupting the data a packaged install already
 // has on disk when both run side by side.
-func dataDirName() string {
+func dataDirName(currentVersion string) string {
 	if currentVersion == "dev" {
 		return "navoro-dev"
 	}

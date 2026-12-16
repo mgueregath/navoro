@@ -1,4 +1,4 @@
-package main
+package backend
 
 import (
 	"encoding/json"
@@ -21,11 +21,15 @@ func jsonErr(w http.ResponseWriter, err error, code int) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 
-// buildMux assembles navoro's local API + UI mux: it's used two ways —
-// as the Wails window's native Assets.Handler in production (main.go), and
-// bound to a real TCP port (servePort, below) so the Vite dev server's proxy
-// (core/frontend/vite.config.js) can reach the API while `wails3 dev` points
-// the window straight at Vite for hot reload.
+// StartServer serves the UI and API on a local port shared by Wails and Vite.
+func (a *App) StartServer() (int, error) {
+	mux, err := a.buildMux()
+	if err != nil {
+		return 0, err
+	}
+	return servePort(mux)
+}
+
 func (a *App) buildMux() (*http.ServeMux, error) {
 	assets, err := core.AssetsFS()
 	if err != nil {
@@ -54,7 +58,9 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 		jsonOK(w, map[string]bool{"setup": a.IsVaultSetup(), "locked": a.IsVaultLocked()})
 	})
 	mux.HandleFunc("/vault-api/setup", func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Password string `json:"password"` }
+		var req struct {
+			Password string `json:"password"`
+		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			jsonErr(w, err, 400)
 			return
@@ -66,7 +72,9 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 		jsonOK(w, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("/vault-api/unlock", func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Password string `json:"password"` }
+		var req struct {
+			Password string `json:"password"`
+		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			jsonErr(w, err, 400)
 			return
@@ -157,7 +165,9 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 
 	// ── DB queries (same shape as condui/ssh-gui's db_handlers.go) ──────
 	mux.HandleFunc("/db-api/disconnect", func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ ConnID string `json:"connId"` }
+		var req struct {
+			ConnID string `json:"connId"`
+		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		a.DbDisconnect(req.ConnID)
 		jsonOK(w, map[string]bool{"ok": true})
@@ -580,7 +590,7 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 // in the background, returning the bound port. In production this backs the
 // window directly (see main.go's fallback path); in `wails3 dev` it's what
 // the Vite dev server proxies /vault-api, /connections-api and /db-api to
-// (core/frontend/vite.config.js assumes 9401, the first port tried here).
+// (frontend/vite.config.js assumes 9401, the first port tried here).
 func servePort(mux *http.ServeMux) (int, error) {
 	for port := 9401; port <= 9420; port++ {
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))

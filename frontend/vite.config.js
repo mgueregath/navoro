@@ -1,10 +1,8 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// Dev-mode only: navoro's Go API server (backend/dbexplorer/httpserver.go)
-// always binds to 9401 first when free (see startHTTPServer). Proxying here
-// gives real hot-reload via `vite`/`wails3 dev` while API calls still reach
-// the real backend — see main.go's NAVORO_DEV flag.
+// During development, Vite proxies API requests to the first port tried by
+// servePort in backend/httpserver.go.
 const API_PROXY_TARGET = 'http://127.0.0.1:9401'
 
 export default defineConfig({

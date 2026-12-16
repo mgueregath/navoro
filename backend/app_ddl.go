@@ -1,4 +1,4 @@
-package main
+package backend
 
 import core "github.com/mgueregath/navoro/core"
 

@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 
+	"github.com/mgueregath/navoro/backend"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
@@ -21,13 +22,9 @@ var currentVersion = "dev"
 const updateRepo = "mgueregath/navoro"
 
 func main() {
-	app := NewApp()
+	app := backend.NewApp(currentVersion)
 
-	mux, err := app.buildMux()
-	if err != nil {
-		panic(fmt.Errorf("navoro: %w", err))
-	}
-	port, err := servePort(mux)
+	port, err := app.StartServer()
 	if err != nil {
 		panic(fmt.Errorf("navoro: %w", err))
 	}
@@ -59,12 +56,11 @@ func main() {
 	}); err != nil {
 		log.Fatalf("Updater.Init: %v", err)
 	}
-	app.appVersion = currentVersion
 
 	// FRONTEND_DEVSERVER_URL is the exact env var Wails itself reads
 	// (internal/assetserver.GetDevServerURL) and sets when the app is
 	// launched via `wails3 dev`/`task dev` — pointing the window there gives
-	// real Vite hot reload. Its dev proxy (core/frontend/vite.config.js)
+	// real Vite hot reload. Its dev proxy (frontend/vite.config.js)
 	// forwards /vault-api, /connections-api and /db-api to our own mux
 	// above, which always runs regardless of dev/production. Outside a
 	// `wails3 dev` session (plain `go run .`, or a packaged build) this is

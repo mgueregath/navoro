@@ -1,19 +1,17 @@
 package dbexplorer
 
 import (
-	"embed"
 	"encoding/json"
 	"io/fs"
 	"regexp"
-)
 
-//go:embed all:frontend/dist
-var distFS embed.FS
+	"github.com/mgueregath/navoro/frontend"
+)
 
 // AssetsFS returns the built frontend (frontend/dist) as an fs.FS rooted at
 // the dist directory, for serving via http.FileServer.
 func AssetsFS() (fs.FS, error) {
-	return fs.Sub(distFS, "frontend/dist")
+	return frontend.AssetsFS()
 }
 
 var configScriptRe = regexp.MustCompile(`(?s)(<script id="navoro-config"[^>]*>).*?(</script>)`)

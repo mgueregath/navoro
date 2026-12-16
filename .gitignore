@@ -1,10 +1,10 @@
 .task
 bin
-/navoro
-/frontend
-core/frontend/dist
-core/frontend/node_modules
-core/frontend/bindings
+**/.DS_Store
+navoro
+frontend/node_modules
+frontend/dist
+frontend/bindings
 build/linux/appimage/build
 build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 build/darwin/icons.icns

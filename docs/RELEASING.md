@@ -35,7 +35,7 @@ in each `build/{darwin,windows,linux}/Taskfile.yml`, sourced from `git describe 
 (`go build .`, no ldflags) always report `"dev"`, which the provider treats as out-of-date so the update flow
 is exercisable locally too.
 
-Users trigger a check from the "Acerca de" modal ("Buscar actualizaciones" — `app_update.go`,
+Users trigger a check from the "Acerca de" modal ("Buscar actualizaciones" — `backend/app_update.go`,
 `CheckForUpdates`), which opens the framework's built-in update window: it shows the release notes, downloads
 and verifies the matching asset, and swaps it in on **Restart & Apply**.
 

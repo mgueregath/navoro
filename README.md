@@ -18,7 +18,7 @@ embedded inside [condui](https://github.com/mgueregath/condui) as a private git 
   proxied through that session's tunnel instead of navoro's own vault; the UI is served from the same local
   HTTP port, with session/type/port/path injected into the page at render time.
 
-Both modes share the same backend (`core/`) and the same React frontend (`core/frontend/`) — the UI detects
+Both modes share the same backend (`core/`) and the same React frontend (`frontend/`) — the UI detects
 which mode it's in and adjusts (e.g. hides the connection vault when embedded).
 
 ## Supported database engines
@@ -87,7 +87,7 @@ registration, with no changes needed anywhere else in the backend.
   password or private-key SSH auth.
 - **Encrypted connection vault** (standalone mode) — connections are stored locally, encrypted with Argon2id +
   AES-256-GCM under a master password (`vault/crypto.go`, `vault/store.go`); nothing is stored in plaintext.
-- **Light/dark theme** — navoro brand palette (`core/frontend/src/theme.css`), togglable and persisted.
+- **Light/dark theme** — navoro brand palette (`frontend/src/theme.css`), togglable and persisted.
 - **SQLite over SFTP** — when a SQLite database lives on the remote host of a condui SSH session, navoro syncs
   the file locally, runs queries against the local copy, and syncs writes back.
 
@@ -101,11 +101,11 @@ core/           connection manager, per-engine drivers, HTML/asset embedding
   kvdriver.go     KVDriver interface + registry (key-value engines)
   manager.go      Manager: connection lifecycle, NormalizeDbType (alias → driver name)
   <engine>.go     one file per engine, self-registering via init()
-  frontend/       React + Vite UI (embedded into the Go binary via go:embed for release builds)
+frontend/       React + Vite UI (embedded into the Go binary via go:embed for release builds)
 vault/          standalone-mode encrypted connection store
 sshtunnel/      SSH tunnel dialing, shared by every tunnel-capable driver
-app*.go         standalone Wails3 app: vault, connections, queries
-httpserver.go   local HTTP server backing both the standalone window and condui's satellite window
+backend/        standalone Wails3 app: vault, connections, queries
+  httpserver.go local HTTP server backing both the standalone window and condui's satellite window
 main.go         Wails3 entrypoint (standalone mode)
 ```
 
@@ -114,8 +114,8 @@ main.go         Wails3 entrypoint (standalone mode)
 Standalone:
 
 ```sh
-cd core/frontend && npm install && npm run build   # produces core/frontend/dist, embedded via go:embed
-cd ../.. && go build .                              # or: task build
+cd frontend && npm install && npm run build   # produces frontend/dist, embedded via go:embed
+cd .. && go build .                              # or: task build
 wails3 dev                                          # dev mode with Vite hot reload
 ```
 
@@ -138,9 +138,9 @@ build the OSS product.
   (`docs/brand/navoro-icon.svg`).
 - **Monochrome** — the same mark in solid white with no circle, for placement on surfaces that aren't the
   app's own navy (`docs/brand/navoro-icon-mono.svg`).
-- **Lockup** — icon + wordmark, used in the sidebar (`core/frontend/src/components/Logo.jsx`) and above.
+- **Lockup** — icon + wordmark, used in the sidebar (`frontend/src/components/Logo.jsx`) and above.
 - **Palette** — marino profundo `#12233F`, marino medio `#1B3563`, turquesa `#1BA89C`, turquesa claro `#4FC7BC`,
-  turquesa oscuro `#0E766D`, plus the neutral/functional scale defined in `core/frontend/src/theme.css`.
+  turquesa oscuro `#0E766D`, plus the neutral/functional scale defined in `frontend/src/theme.css`.
 - **Type** — Poppins (brand/titles, 500/600/700), Inter (UI text), JetBrains Mono (data/code).
 
 Full brand manual: `Design navoro.pdf`.

@@ -74,13 +74,21 @@ export default function App() {
     if (normalizeType(config.dbType) === 'sqlite') {
       body = !workspace ? <div className="app-loading">{t('app.connecting')}</div> : null
     } else if (!workspace) {
-      body = <EmbeddedConnectForm onConnected={(connId) => setWorkspace({ connId, dbType: normalizeType(config.dbType), label: config.dbType })} />
+      body = <EmbeddedConnectForm onConnected={(connId) => setWorkspace({ connId, dbType: normalizeType(config.dbType), label: `${config.dbType}:${config.port}` })} />
     }
     if (!body && workspace) {
       body = (
-        <div className="main-area">
-          <MainArea workspace={workspace} pendingOpenTable={pendingOpenTable} onDisconnect={null} openConnections={[workspace]} tabsPortalTarget={tabsSlot} />
-        </div>
+        <>
+          <Sidebar
+            key={workspace.connId}
+            embedded={workspace}
+            onTableSelect={(sel) => openTable(sel, true)}
+            onTableOpen={(sel) => openTable(sel, false)}
+          />
+          <div className="main-area">
+            <MainArea workspace={workspace} pendingOpenTable={pendingOpenTable} onDisconnect={null} openConnections={[workspace]} tabsPortalTarget={tabsSlot} />
+          </div>
+        </>
       )
     }
   } else if (!vaultStatus) {

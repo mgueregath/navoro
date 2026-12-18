@@ -36,9 +36,12 @@ import EngineIcon from '../engineIcons'
 // Oracle exposes users as schemas even though it doesn't support CREATE SCHEMA here.
 const SCHEMA_ENGINES = new Set(['postgresql', 'sqlserver', 'snowflake', 'oracle'])
 
-export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, onOpenTool, onConnectionOpened, onConnectionClosed }) {
+export default function Sidebar({ embedded, onWorkspaceOpen, onTableSelect, onTableOpen, onOpenTool, onConnectionOpened, onConnectionClosed }) {
   const { t } = useTranslation()
-  const [connections, setConnections] = useState([])
+  const [savedConnections, setConnections] = useState([])
+  const connections = embedded
+    ? [{ id: embedded.connId, name: embedded.label, dbType: embedded.dbType }]
+    : savedConnections
   const [activeId, setActiveId] = useState(null)
   const [connectingId, setConnectingId] = useState(null) // connection currently being dialed
   const [connectError, setConnectError] = useState(null) // string | null
@@ -92,13 +95,19 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
 
   const loadConnections = () => api.listConnections().then(setConnections).catch(() => {})
   useEffect(() => {
-    loadConnections()
-  }, [])
+    if (!embedded) {
+      loadConnections()
+      return
+    }
+    // Condui already authenticated this connection. Never open a vault entry.
+    openConnection(connections[0])
+    return () => { treeVersion.current++ }
+  }, [embedded])
 
   useEffect(() => {
-    if (!connId || !databases.length || KV_ENGINES.has(dbType)) return
+    if (embedded || !connId || !databases.length || KV_ENGINES.has(dbType)) return
     return preloadTree(connId, dbType, databases)
-  }, [connId, dbType, databases])
+  }, [embedded, connId, dbType, databases])
 
   const resetTree = () => {
     treeVersion.current++
@@ -134,7 +143,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
         expandDb(id, nt, dbs[0])
       }
     }
-    onWorkspaceOpen({ connId: id, dbType: nt, label: conn.name })
+    onWorkspaceOpen?.({ connId: id, dbType: nt, label: conn.name })
   }
 
   const openConnection = async (conn) => {
@@ -149,7 +158,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
     resetTree()
 
     const version = treeVersion.current
-    const existing = connectedConns[conn.id]
+    const existing = embedded || connectedConns[conn.id]
     setConnectingId(conn.id)
     try {
       const { connId: id } = existing || await api.openConnection(conn.id)
@@ -258,6 +267,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
 
   const openConnectionMenu = (e, conn) => {
     e.preventDefault()
+    if (embedded) return
     e.stopPropagation()
     const isConnected = !!connectedConns[conn.id]
     const canCreateDb = activeId === conn.id && connId && capabilities?.createDatabase
@@ -343,6 +353,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
   // to the schema's own context menu instead (openSchemaMenu below).
   const openDatabaseMenu = (e, db, flat) => {
     e.preventDefault()
+    if (embedded) return
     e.stopPropagation()
     setCtxMenu({
       x: e.clientX,
@@ -378,6 +389,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
 
   const openSchemaMenu = (e, db, schema) => {
     e.preventDefault()
+    if (embedded) return
     e.stopPropagation()
     setCtxMenu({
       x: e.clientX,
@@ -395,6 +407,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
 
   const openTableMenu = (e, db, schema, table) => {
     e.preventDefault()
+    if (embedded) return
     e.stopPropagation()
     setCtxMenu({
       x: e.clientX,
@@ -419,17 +432,21 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
 
   return (
     <div id="conn-sb">
-      <button className="btn btn-primary sb-new" onClick={() => setModalOpen(true)}>
-        <FiPlus size={14} aria-hidden="true" /> {t('sidebar.newConnection')}
-      </button>
-      <div className="sb-section-title">{t('sidebar.connectionsTitle')}</div>
+      {!embedded && (
+        <>
+          <button className="btn btn-primary sb-new" onClick={() => setModalOpen(true)}>
+            <FiPlus size={14} aria-hidden="true" /> {t('sidebar.newConnection')}
+          </button>
+          <div className="sb-section-title">{t('sidebar.connectionsTitle')}</div>
+        </>
+      )}
       <div className="sb-list">
         {connections.length === 0 && <div className="sb-empty">{t('sidebar.noConnections')}</div>}
         {connections.map((c) => {
           const nt = normalizeType(c.dbType)
           const open = activeId === c.id
           const connecting = connectingId === c.id
-          const isConnected = !!connectedConns[c.id] // backend connection alive, regardless of tree expansion
+          const isConnected = !!embedded || !!connectedConns[c.id] // backend connection alive, regardless of tree expansion
           const showTree = open && connId != null && !connecting
           return (
             <div key={c.id}>
@@ -440,17 +457,19 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                 <span className="sb-conn-icon" style={{ color: TYPE_COLOR[nt] || 'var(--accent)' }}>
                   <EngineIcon type={nt} size={14} />
                 </span>
-                <span className="sb-conn-name">{c.name}</span>
+                <span className="sb-conn-name" title={embedded ? c.name : undefined}>{c.name}</span>
                 {isConnected && <FiCircle fill="currentColor" className="sb-conn-status-dot" title={t('common.connected')} />}
-                <span
-                  className="sb-conn-del"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    deleteConnection(c)
-                  }}
-                >
-                  <FiTrash2 title={t('sidebar.deleteConnection')} />
-                </span>
+                {!embedded && (
+                  <span
+                    className="sb-conn-del"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      deleteConnection(c)
+                    }}
+                  >
+                    <FiTrash2 title={t('sidebar.deleteConnection')} />
+                  </span>
+                )}
               </div>
               {showTree && (
                 <div className="sb-tree">

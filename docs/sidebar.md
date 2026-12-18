@@ -6,6 +6,14 @@ En PostgreSQL, SQL Server y Snowflake, el menú contextual de la base permite cr
 
 Los motores con un esquema implícito mantienen los objetos directamente bajo la base. Redis conserva su explorador de claves.
 
+## Ventana integrada en Condui
+
+Al conectar, la barra lateral muestra una sola conexión identificada por motor y puerto, o por la ruta del archivo SQLite remoto. Condui identifica una instancia por sesión SSH, motor y puerto. El árbol muestra las bases accesibles dentro de esa instancia. Los motores de clave y valor conservan su explorador en el panel principal.
+
+Al contraer y volver a expandir la conexión se reutiliza el mismo identificador. La barra lateral omite la bóveda, los controles de otras conexiones y los menús de administración. Un clic en una tabla abre la vista previa y un doble clic fija la pestaña.
+
+Para usar cambios locales desde `ssh-gui`, inicia `wails3 task dev:navoro NAVORO_DIR="/ruta/a/navoro"` sin `NAVORO_REF`. Una referencia Git explícita solo incluye los cambios confirmados en esa revisión.
+
 ## Vista previa de tablas
 
 Un clic en una tabla muestra sus detalles a la derecha y abre una pestaña transitoria con el título en cursiva. La consulta inicial solicita hasta 100 filas. Al seleccionar otra tabla se reutiliza esa pestaña. Si la tabla ya está abierta, se activa su pestaña y se conservan la consulta y los resultados.

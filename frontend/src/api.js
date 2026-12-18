@@ -247,7 +247,7 @@ export const api = {
   databases: (connId) => treeRequest('databases', { connId }),
   schemas: (connId, db) => treeRequest('schemas', { connId, db }),
   treeSchemas: async (connId, db, type) => {
-    if (type === 'postgresql') {
+    if (STANDALONE && type === 'postgresql') {
       const catalog = await postgresCatalog(connId, db).catch(() => null)
       if (catalog) return Object.keys(catalog)
     }
@@ -291,7 +291,8 @@ export const api = {
     request('/kv-api/value', { method: 'DELETE', body: JSON.stringify({ ConnID: connId, DB: db, Key: key }) }),
 
   // ddl / backup-restore (relational + KV)
-  capabilities: (connId) => request(`/ddl-api/capabilities?connId=${encodeURIComponent(connId)}`),
+  capabilities: (connId) =>
+    STANDALONE ? request(`/ddl-api/capabilities?connId=${encodeURIComponent(connId)}`) : Promise.resolve(null),
   createDatabase: (connId, name) => changingRequest(connId, '/ddl-api/create-database', { method: 'POST', body: JSON.stringify({ ConnID: connId, Name: name }) }),
   dropDatabase: (connId, name) => changingRequest(connId, '/ddl-api/drop-database', { method: 'POST', body: JSON.stringify({ ConnID: connId, Name: name }) }),
   createSchema: (connId, db, schema) =>

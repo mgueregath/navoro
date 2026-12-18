@@ -1024,3 +1024,28 @@
   border-color: var(--accent);
   color: var(--accent-contrast);
 }
+
+.overlay.embedded-login {
+  position: static;
+  flex: 1;
+  min-width: 0;
+  padding: 16px;
+  background: var(--bg);
+}
+
+.embedded-login .overlay-card {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.embedded-credentials {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.embedded-credentials .chk-row {
+  margin: 0;
+}

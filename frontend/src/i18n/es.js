@@ -137,6 +137,11 @@ export default {
   // EmbeddedConnectForm.jsx
   'embeddedConnect.portLabel': 'Puerto :{{port}}',
   'embeddedConnect.rememberCredentials': 'Recordar credenciales',
+  'embeddedConnect.savedPassword': 'Contraseña guardada en Condui',
+  'embeddedConnect.forget': 'Olvidar',
+  'embeddedConnect.unavailable': 'No se pudo acceder a las credenciales de Condui. Puedes conectar manualmente.',
+  'embeddedConnect.saveFailed': 'Conexión establecida. No se pudieron guardar las credenciales.',
+  'embeddedConnect.forgetFailed': 'No se pudieron eliminar las credenciales guardadas.',
 
   // Workspace.jsx
   'workspace.queryTabLabel': 'Query {{n}}',

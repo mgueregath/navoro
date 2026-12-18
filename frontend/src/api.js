@@ -273,10 +273,10 @@ export const api = {
   query: (connId, db, sql, signal) =>
     changingRequest(connId, '/db-api/query', { method: 'POST', body: JSON.stringify({ connId, db, sql }), signal }),
   credentials: {
-    get: (type, port) => request(`/db-api/credentials?type=${encodeURIComponent(type)}&port=${port}`),
-    save: (type, port, user, password) =>
-      request('/db-api/credentials', { method: 'POST', body: JSON.stringify({ type, port, user, password }) }),
-    clear: (type, port) => request('/db-api/credentials', { method: 'DELETE', body: JSON.stringify({ type, port }) }),
+    get: (session, type, port) =>
+      request(`/db-api/credentials?${new URLSearchParams({ session, type, port })}`, { cache: 'no-store' }),
+    clear: (session, type, port) =>
+      request(`/db-api/credentials?${new URLSearchParams({ session, type, port })}`, { method: 'DELETE' }),
   },
 
   // key-value engines (Redis)

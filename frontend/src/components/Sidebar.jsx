@@ -33,6 +33,9 @@ import SessionsMonitor from './SessionsMonitor'
 import StatsDashboard from './StatsDashboard'
 import EngineIcon from '../engineIcons'
 
+// Oracle exposes users as schemas even though it doesn't support CREATE SCHEMA here.
+const SCHEMA_ENGINES = new Set(['postgresql', 'sqlserver', 'snowflake', 'oracle'])
+
 export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, onOpenTool, onConnectionOpened, onConnectionClosed }) {
   const { t } = useTranslation()
   const [connections, setConnections] = useState([])
@@ -117,7 +120,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
       const dbs = await api.databases(id)
       setDatabases(dbs || [])
       if ((dbs || []).length === 1) {
-        await toggleDb(id, dbs[0])
+        await expandDb(id, nt, dbs[0])
       }
     }
     onWorkspaceOpen({ connId: id, dbType: nt, label: conn.name })
@@ -179,20 +182,14 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
     }
   }
 
-  const toggleDb = async (id, db) => {
-    if (expandedDb === db) {
-      setExpandedDb(null)
-      return
-    }
+  const expandDb = async (id, type, db) => {
     setExpandedDb(db)
-    if (!schemasByDb[db]) {
+    if (id !== connId || !schemasByDb[db]) {
       setLoadingKey(db)
       try {
         const schemas = (await api.schemas(id, db)) || []
         setSchemasByDb((s) => ({ ...s, [db]: schemas }))
-        // Collapse the schema level when there's only one (e.g. Postgres'
-        // "public", or MySQL/SQLite where the database itself is the schema).
-        if (schemas.length <= 1) {
+        if (!SCHEMA_ENGINES.has(type)) {
           const schema = schemas[0] || ''
           const tables = (await api.tables(id, db, schema)) || []
           setTablesByKey((t) => ({ ...t, [`${db}|${schema}`]: tables }))
@@ -444,11 +441,15 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
                   {databases.map((db) => {
                     const dbOpen = expandedDb === db
                     const schemas = schemasByDb[db] || []
-                    const flat = schemas.length <= 1
+                    const flat = !SCHEMA_ENGINES.has(nt)
                     const flatKey = `${db}|${schemas[0] || ''}`
                     return (
                       <div key={db}>
-                        <div className="sb-node l1" onClick={() => toggleDb(connId, db)} onContextMenu={(e) => openDatabaseMenu(e, db, flat)}>
+                        <div
+                          className="sb-node l1"
+                          onClick={() => (dbOpen ? setExpandedDb(null) : expandDb(connId, nt, db))}
+                          onContextMenu={(e) => openDatabaseMenu(e, db, flat)}
+                        >
                           <span className="sb-chevron">
                             {loadingKey === db ? (
                               <FiLoader size={12} className="spin" />

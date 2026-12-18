@@ -13,7 +13,7 @@
   align-items: center;
   height: 56px;
   padding-right: 18px;
-  background: #ffffff;
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
   -webkit-app-region: drag;
 }
@@ -354,9 +354,9 @@
 .query-tab.on {
   color: var(--text);
   font-weight: 600;
-  background: #ffffff;
+  background: var(--bg);
   border-color: var(--border);
-  border-bottom-color: #ffffff;
+  border-bottom-color: var(--bg);
   position: relative;
   z-index: 2;
 }
@@ -435,8 +435,8 @@
 
 .sql-editor-cm .cm-editor {
   height: 100%;
-  background: var(--surface);
-  color: var(--text);
+  background: var(--query-editor-bg);
+  color: var(--query-editor-text);
   font-size: 12px;
 }
 
@@ -445,14 +445,14 @@
 }
 
 .sql-editor-cm .cm-gutters {
-  background: var(--surface-2);
-  color: var(--text-muted);
+  background: var(--query-editor-highlight);
+  color: var(--query-editor-text-muted);
   border-right: 1px solid var(--border);
 }
 
 .sql-editor-cm .cm-activeLine,
 .sql-editor-cm .cm-activeLineGutter {
-  background: var(--surface-2);
+  background: var(--query-editor-highlight);
 }
 
 .sql-editor-cm .cm-content {
@@ -466,7 +466,7 @@
 }
 
 .sql-editor-cm .cm-tooltip-autocomplete {
-  background: var(--surface);
+  background: var(--query-editor-bg);
   border: 1px solid var(--border);
   color: var(--text);
 }
@@ -640,7 +640,7 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
-  box-shadow: 0 12px 32px rgba(18, 35, 63, 0.25);
+  box-shadow: 0 12px 32px rgba(var(--navy-900), 0.251);
   padding: 4px;
 }
 
@@ -718,7 +718,7 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(18, 35, 63, 0.2);
+  box-shadow: 0 8px 24px rgba(var(--navy-900), 0.2);
   padding: 10px;
 }
 

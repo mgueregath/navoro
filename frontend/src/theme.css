@@ -1,8 +1,9 @@
 /* navoro brand tokens — see Design navoro.pdf (manual de marca) */
-:root,
-:root[data-theme='light'] {
+:root {
   --navy-900: #12233f;
   --navy-700: #1b3563;
+  --navy-500: #355eb1;
+  --navy-300: #4c6bbf;
   --teal: #1ba89c;
   --teal-light: #4fc7bc;
   --teal-dark: #0e766d;
@@ -13,34 +14,48 @@
   --gray-500: #9aa0ab;
   --gray-300: #d6d9de;
   --gray-100: #f1f2f4;
-  --white: #fafafb;
+  --luxury-white: #fafafb;
+  --white: #ffffff;
 
   --info: #3d70d1;
   --error: #d3453a;
   --warning: #c09a1e;
   --success: #2fa96b;
+}
 
-  --bg: var(--white);
-  --surface: #ffffff;
+:root[data-theme='light'] {
+
+  --bg: var(--luxury-white);
+  --surface: var(--white);
   --surface-2: var(--gray-100);
   --border: var(--gray-300);
   --text: var(--gray-900);
   --text-muted: var(--gray-700);
   --accent: var(--teal);
   --accent-strong: var(--teal-dark);
-  --accent-contrast: #ffffff;
+  --accent-contrast: var(--white);
+
+  --query-editor-bg: var(--white);
+  --query-editor-highlight: var(--gray-100);
+  --query-editor-text: var(--gray-900);
+  --query-editor-text-muted: var(--gray-700);
 }
 
 :root[data-theme='dark'] {
   --bg: var(--navy-900);
   --surface: var(--navy-700);
-  --surface-2: #182a4d;
-  --border: #2a3f66;
+  --surface-2: var(--navy-900);
+  --border: var(--navy-500);
   --text: var(--gray-100);
   --text-muted: var(--gray-300);
   --accent: var(--teal-light);
   --accent-strong: var(--teal);
   --accent-contrast: var(--navy-900);
+
+  --query-editor-bg: var(--gray-700);
+  --query-editor-highlight: var(--gray-500);
+  --query-editor-text: var(--gray-100);
+  --query-editor-text-muted: var(--gray-300);
 }
 
 * {

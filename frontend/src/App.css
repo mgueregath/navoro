@@ -511,6 +511,22 @@
   color: var(--text-muted);
 }
 
+.results-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.results-loading .spin,
+.query-tab .spin {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
 .results-body {
   flex: 1;
   overflow: auto;

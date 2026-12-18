@@ -61,11 +61,15 @@ func (m *Manager) GetForeignKeys(connID, database, schema, table string) ([]Fore
 
 // Query executes arbitrary SQL and returns the result.
 func (m *Manager) Query(connID, database, query string) (QueryResult, error) {
+	return m.QueryContext(context.Background(), connID, database, query)
+}
+
+func (m *Manager) QueryContext(ctx context.Context, connID, database, query string) (QueryResult, error) {
 	conn := m.get(connID)
 	if conn == nil {
 		return QueryResult{Error: "connection not found"}, nil
 	}
-	result := conn.driver.Query(context.Background(), database, query)
+	result := conn.driver.Query(ctx, database, query)
 	if result.Error == "" {
 		if err := conn.syncSQLite(); err != nil {
 			result.Error = err.Error()

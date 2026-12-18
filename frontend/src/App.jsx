@@ -64,6 +64,11 @@ export default function App() {
     }
   }, [])
 
+  const openTable = (selection, preview) => {
+    setSelection({ ...selection, dbType: workspace?.dbType })
+    setPendingOpenTable({ ...selection, preview })
+  }
+
   let body
   if (!STANDALONE) {
     if (normalizeType(config.dbType) === 'sqlite') {
@@ -92,8 +97,8 @@ export default function App() {
             setWorkspace(ws)
             setSelection(null)
           }}
-          onTableSelect={(sel) => setSelection({ ...sel, dbType: workspace?.dbType })}
-          onTableOpen={(t) => setPendingOpenTable({ ...t })}
+          onTableSelect={(sel) => openTable(sel, true)}
+          onTableOpen={(sel) => openTable(sel, false)}
           onOpenTool={(tool) => setPendingOpenTool({ tool })}
           onConnectionOpened={(conn) => setOpenConnections((cs) => (cs.some((c) => c.connId === conn.connId) ? cs : [...cs, conn]))}
           onConnectionClosed={closeConnection}

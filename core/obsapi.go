@@ -9,6 +9,10 @@ import (
 // facility instead of executing it for results. Returns ErrUnsupported if
 // the connected engine's adapter doesn't implement Explainer.
 func (m *Manager) Explain(connID, database, query string, analyze bool) (QueryResult, error) {
+	return m.ExplainContext(context.Background(), connID, database, query, analyze)
+}
+
+func (m *Manager) ExplainContext(ctx context.Context, connID, database, query string, analyze bool) (QueryResult, error) {
 	driver, ok := m.driverFor(connID)
 	if !ok {
 		return QueryResult{}, fmt.Errorf("connection not found")
@@ -17,7 +21,7 @@ func (m *Manager) Explain(connID, database, query string, analyze bool) (QueryRe
 	if !ok {
 		return QueryResult{}, ErrUnsupported
 	}
-	return e.Explain(context.Background(), database, query, analyze)
+	return e.Explain(ctx, database, query, analyze)
 }
 
 // Stats reports a snapshot of the connected engine's resource/activity

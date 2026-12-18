@@ -37,7 +37,7 @@ export default function NewTabModal({ connections, defaultConnId, onCreate, onCl
       return
     }
     api
-      .schemas(connId, db)
+      .treeSchemas(connId, db, conn?.dbType)
       .then((s) => {
         setSchemas(s || [])
         setSchema((s || [])[0] || '')
@@ -46,7 +46,7 @@ export default function NewTabModal({ connections, defaultConnId, onCreate, onCl
         setSchemas([])
         setSchema('')
       })
-  }, [connId, db])
+  }, [connId, db, conn?.dbType])
 
   const needsSchemaChoice = schemas.length > 1
 

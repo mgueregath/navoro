@@ -23,17 +23,22 @@ export default function DetailsPanel({ selection, onClose }) {
   useEffect(() => {
     if (!selection) return
     const { connId, db, schema, table } = selection
+    let cancelled = false
     setLoading(true)
     Promise.all([
       api.columns(connId, db, schema, table).catch(() => []),
       api.indexes(connId, db, schema, table).catch(() => []),
       api.foreignKeys(connId, db, schema, table).catch(() => []),
     ]).then(([cols, idx, fks]) => {
+      if (cancelled) return
       setColumns(cols || [])
       setIndexes(idx || [])
       setForeignKeys(fks || [])
       setLoading(false)
     })
+    return () => {
+      cancelled = true
+    }
   }, [selection?.connId, selection?.db, selection?.schema, selection?.table])
 
   if (!selection) return null

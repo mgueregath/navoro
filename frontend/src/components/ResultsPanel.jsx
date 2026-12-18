@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FiDownload } from 'react-icons/fi'
+import { FiDownload, FiLoader } from 'react-icons/fi'
 import GraphView from './GraphView'
 import EditableGrid from './EditableGrid'
 import SortableTh from './SortableTh'
@@ -26,10 +26,12 @@ export default function ResultsPanel({ result, error, elapsedMs, editable, runni
   // Auto-switch to the graph view when a graph-shaped result (Neo4j) comes
   // in, since that's almost always more useful than the flattened table.
   useEffect(() => {
-    if (hasGraph) setTab('chart')
+    if (running) setTab('results')
+    else if (error) setTab('messages')
+    else if (hasGraph) setTab('chart')
     else if (tab === 'chart') setTab('results')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result])
+  }, [result, running, error])
 
   return (
     <div className="results-panel">
@@ -60,7 +62,14 @@ export default function ResultsPanel({ result, error, elapsedMs, editable, runni
         )}
       </div>
 
-      {tab === 'results' && (
+      {running && (
+        <div className="results-loading" role="status">
+          <FiLoader className="spin" size={22} aria-hidden="true" />
+          {t('common.loading')}
+        </div>
+      )}
+
+      {!running && tab === 'results' && (
         <div className="results-body">
           {!result && !error && <div className="empty-hint">{t('resultsPanel.emptyHint')}</div>}
           {result && editable ? (
@@ -90,13 +99,13 @@ export default function ResultsPanel({ result, error, elapsedMs, editable, runni
         </div>
       )}
 
-      {tab === 'chart' && (
+      {!running && tab === 'chart' && (
         <div className="results-body">
           {hasGraph ? <GraphView graph={result.graph} /> : <div className="empty-hint">{t('resultsPanel.chartUnavailable')}</div>}
         </div>
       )}
 
-      {tab === 'messages' && (
+      {!running && tab === 'messages' && (
         <div className="results-body messages-body">
           {error ? <div className="error-text">{error}</div> : <div className="empty-hint">{t('resultsPanel.noMessages')}</div>}
         </div>

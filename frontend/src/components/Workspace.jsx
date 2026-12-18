@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { FiPlay, FiSquare, FiLogOut, FiPlus, FiX } from 'react-icons/fi'
+import { FiLoader, FiPlay, FiSquare, FiLogOut, FiPlus, FiX } from 'react-icons/fi'
 import { RiDatabase2Line, RiArchiveDrawerLine, RiTableView } from 'react-icons/ri'
 import { api } from '../api'
 import Select from './Select'
 import { useTranslation } from '../i18n'
-import { applyOrderBy, stripOrderBy } from '../sql'
+import { applyOrderBy, qualifiedTable, stripOrderBy } from '../sql'
 import QueryEditor from './QueryEditor'
 import ResultsPanel from './ResultsPanel'
 import NewTabModal from './NewTabModal'
@@ -43,14 +43,12 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
   const [databases, setDatabases] = useState([])
   const [tabs, setTabs] = useState([]) // starts empty — no default tab
   const [activeTabId, setActiveTabId] = useState(null)
-  const [running, setRunning] = useState(false)
-  const [editCols, setEditCols] = useState(null)
+  const [editMetadata, setEditMetadata] = useState(null)
   const [schemaCompletion, setSchemaCompletion] = useState({})
   const [showNewTab, setShowNewTab] = useState(false)
   const [capabilities, setCapabilities] = useState(null)
   const lastOpenedTable = useRef(null)
   const lastOpenedTool = useRef(null)
-  const abortRef = useRef(null)
 
   const TOOL_LABELS = { users: t('sidebar.usersAndPermissions') }
 
@@ -64,11 +62,14 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
   }, [primaryConn.connId])
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || null
+  const running = !!activeTab?.running
+  const editCols = editMetadata?.tabId === activeTabId ? editMetadata?.columns : null
 
   useEffect(() => {
     if (!pendingOpenTable || pendingOpenTable === lastOpenedTable.current) return
     lastOpenedTable.current = pendingOpenTable
-    const { db, schema, table } = pendingOpenTable
+    const { connId, db, schema, table, preview } = pendingOpenTable
+    if (connId !== primaryConn.connId) return
 
     // Re-opening a table that's already open in a tab (e.g. double-clicking
     // it again in the tree) switches to that tab instead of creating a
@@ -83,19 +84,31 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
         t.tableCtx.table === table,
     )
     if (existing) {
+      if (existing.preview && !preview) updateTab(existing.id, { preview: false })
       setActiveTabId(existing.id)
       return
     }
 
-    const qualified = schema ? `${schema}.${table}` : table
-    const tab = newTab(primaryConn, `SELECT * FROM ${qualified} LIMIT 100;`, { db, schema, table }, db, schema)
+    const { dbType } = primaryConn
+    const qualified = qualifiedTable(dbType, dbType === 'firebird' ? '' : schema, table)
+    let sql = `SELECT * FROM ${qualified} LIMIT 100;`
+    if (dbType === 'sqlserver') sql = `SELECT TOP (100) * FROM ${qualified};`
+    if (dbType === 'oracle') sql = `SELECT * FROM ${qualified} FETCH FIRST 100 ROWS ONLY`
+    if (dbType === 'firebird') sql = `SELECT FIRST 100 * FROM ${qualified}`
+    const tab = newTab(primaryConn, sql, { db, schema, table }, db, schema)
     tab.label = table
-    setTabs((t) => [...t, tab])
+    tab.preview = preview
+    // A fresh ID keeps late responses from overwriting the next preview.
+    const previous = preview && tabs.find((item) => item.preview)
+    previous?.controller?.abort()
+    setTabs((items) =>
+      previous ? items.map((item) => (item.id === previous.id ? tab : item)) : [...items, tab],
+    )
     setActiveTabId(tab.id)
     // Run immediately instead of waiting for the user to press Ejecutar —
     // opening a table from the tree is a request to see its data, not just
     // to stage a query.
-    run(tab)
+    run(tab, { automatic: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingOpenTable])
 
@@ -132,25 +145,27 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
     let cancelled = false
     const { connId } = activeTab.conn
     const db = activeTab.db
-    api.tables(connId, db, '').then(async (tables) => {
+    const schema = activeTab.schema || ''
+    setSchemaCompletion({})
+    api.treeTables(connId, db, schema, 'background').then(async (tables) => {
       if (cancelled || !tables) return
-      const capped = tables.slice(0, MAX_SCHEMA_TABLES)
-      const entries = await Promise.all(
-        capped.map(async (tbl) => {
-          try {
-            const cols = await api.columns(connId, db, '', tbl)
-            return [tbl, (cols || []).map((c) => c.name)]
-          } catch {
-            return [tbl, []]
-          }
-        }),
-      )
+      // Keep only two reads outstanding so a schema switch can stop the rest.
+      const pending = tables.slice(0, MAX_SCHEMA_TABLES).values()
+      const entries = []
+      async function collect() {
+        for (const tbl of pending) {
+          if (cancelled) return
+          const cols = await api.completionColumns(connId, db, schema, tbl).catch(() => [])
+          entries.push([tbl, (cols || []).map((c) => c.name)])
+        }
+      }
+      await Promise.all([collect(), collect()])
       if (!cancelled) setSchemaCompletion(Object.fromEntries(entries))
-    })
+    }).catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [activeTab?.conn?.connId, activeTab?.db])
+  }, [activeTab?.conn?.connId, activeTab?.db, activeTab?.schema])
 
   // Databases available for the active tab's own connection — drives the
   // db selector shown for ad-hoc (non-table-bound) tabs.
@@ -167,14 +182,14 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
   useEffect(() => {
     const ctx = activeTab?.tableCtx
     if (!ctx || !activeTab?.conn?.connId) {
-      setEditCols(null)
+      setEditMetadata(null)
       return
     }
     let cancelled = false
     api
       .columns(activeTab.conn.connId, ctx.db, ctx.schema, ctx.table)
-      .then((cols) => !cancelled && setEditCols(cols || []))
-      .catch(() => !cancelled && setEditCols(null))
+      .then((cols) => !cancelled && setEditMetadata({ tabId: activeTab.id, columns: cols || [] }))
+      .catch(() => !cancelled && setEditMetadata(null))
     return () => {
       cancelled = true
     }
@@ -190,6 +205,7 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
   }
 
   const closeTab = (id) => {
+    tabs.find((tab) => tab.id === id)?.controller?.abort()
     setTabs((ts) => {
       const remaining = ts.filter((t) => t.id !== id)
       if (activeTabId === id) setActiveTabId(remaining.length ? remaining[remaining.length - 1].id : null)
@@ -200,14 +216,28 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
   // tab defaults to the active one — an explicit override lets the
   // pendingOpenTable effect above run a tab it just created without
   // waiting for React state to catch up first.
-  const run = async (tab = activeTab) => {
-    if (!tab || !tab.sql.trim()) return
+  const run = async (tab = activeTab, { automatic = false, analyze } = {}) => {
+    if (!tab || tab.running || !tab.sql.trim()) return
     const controller = new AbortController()
-    abortRef.current = controller
-    setRunning(true)
+    updateTab(tab.id, {
+      running: true,
+      controller,
+      preview: automatic && tab.preview,
+      result: null,
+      elapsedMs: null,
+      error: '',
+    })
     const started = performance.now()
     try {
-      const result = await api.query(tab.conn.connId, tab.db, tab.sql, controller.signal)
+      const { connId } = tab.conn
+      let result
+      if (automatic) {
+        result = await api.openTable(connId, tab.db, tab.sql, controller.signal, tab.preview)
+      } else if (analyze !== undefined) {
+        result = await api.explain(connId, tab.db, tab.sql, analyze, controller.signal)
+      } else {
+        result = await api.query(connId, tab.db, tab.sql, controller.signal)
+      }
       const elapsedMs = Math.round(performance.now() - started)
       if (result.error) {
         updateTab(tab.id, { result: null, error: result.error, elapsedMs })
@@ -215,38 +245,15 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
         updateTab(tab.id, { result, error: '', elapsedMs })
       }
     } catch (e) {
-      // Aborted by the user pressing Detener — leave whatever result was
-      // already showing alone instead of clearing it out from under them.
       if (e.name !== 'AbortError') {
         updateTab(tab.id, { result: null, error: String(e.message || e), elapsedMs: null })
       }
     } finally {
-      setRunning(false)
-      abortRef.current = null
+      updateTab(tab.id, { running: false, controller: null })
     }
   }
 
-  const stopQuery = () => abortRef.current?.abort()
-
-  const explain = async (analyze) => {
-    const tab = activeTab
-    if (!tab || !tab.sql.trim()) return
-    setRunning(true)
-    const started = performance.now()
-    try {
-      const result = await api.explain(tab.conn.connId, tab.db, tab.sql, analyze)
-      const elapsedMs = Math.round(performance.now() - started)
-      if (result.error) {
-        updateTab(tab.id, { result: null, error: result.error, elapsedMs })
-      } else {
-        updateTab(tab.id, { result, error: '', elapsedMs })
-      }
-    } catch (e) {
-      updateTab(tab.id, { result: null, error: String(e.message || e), elapsedMs: null })
-    } finally {
-      setRunning(false)
-    }
-  }
+  const stopQuery = () => activeTab?.controller?.abort()
 
   // Clicking a results-grid header rewrites the active tab's query instead
   // of reordering rows in memory — the query is often LIMIT-capped, so an
@@ -297,8 +304,14 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
   const tabsBar = (
     <div className="query-tabs">
       {tabs.map((tab) => (
-        <div key={tab.id} className={`query-tab${tab.id === activeTabId ? ' on' : ''}`} onClick={() => setActiveTabId(tab.id)}>
-          {tab.label || t('workspace.queryTabLabel', { n: tab.id })}
+        <div
+          key={tab.id}
+          className={`query-tab${tab.id === activeTabId ? ' on' : ''}`}
+          onClick={() => setActiveTabId(tab.id)}
+          onDoubleClick={() => tab.preview && updateTab(tab.id, { preview: false })}
+        >
+          {tab.running && <FiLoader className="spin" size={13} role="img" aria-label={t('common.loading')} />}
+          {tab.preview ? <em>{tab.label}</em> : tab.label || t('workspace.queryTabLabel', { n: tab.id })}
           <span
             className="query-tab-close"
             onClick={(e) => {
@@ -368,10 +381,10 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
 
             {!running && capabilities?.explain && (
               <>
-                <button className="btn btn-icon btn-sm" disabled={!activeTab?.sql.trim()} onClick={() => explain(false)}>
+                <button className="btn btn-icon btn-sm" disabled={!activeTab?.sql.trim()} onClick={() => run(activeTab, { analyze: false })}>
                   {t('topBar.explain')}
                 </button>
-                <button className="btn btn-icon btn-sm" disabled={!activeTab?.sql.trim()} onClick={() => explain(true)}>
+                <button className="btn btn-icon btn-sm" disabled={!activeTab?.sql.trim()} onClick={() => run(activeTab, { analyze: true })}>
                   {t('topBar.explainAnalyze')}
                 </button>
               </>
@@ -385,8 +398,9 @@ export default function Workspace({ workspace, pendingOpenTable, pendingOpenTool
           </div>
           <QuerySplit>
             <QueryEditor
+              key={activeTab.id}
               value={activeTab.sql}
-              onChange={(v) => updateTab(activeTab.id, { sql: v })}
+              onChange={(v) => updateTab(activeTab.id, { sql: v, preview: false })}
               onRun={run}
               running={running}
               schema={schemaCompletion}

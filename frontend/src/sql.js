@@ -33,8 +33,8 @@ export function quoteValue(v) {
 // a header rewrites the query's ORDER BY and re-runs it. Not a real SQL
 // parser — just enough to handle `SELECT ... [ORDER BY ...] [LIMIT n]`,
 // which covers both our own generated queries and most hand-written ones.
-const ORDER_BY_RE = /\s+order\s+by\s+[\s\S]+?(?=\s+limit\s+\d+\s*$|$)/i
-const LIMIT_RE = /\s+limit\s+\d+\s*$/i
+const ORDER_BY_RE = /\s+order\s+by\s+[\s\S]+?(?=\s+(?:limit\s+\d+|fetch\s+first\s+\d+\s+rows\s+only)\s*$|$)/i
+const LIMIT_RE = /\s+(?:limit\s+\d+|fetch\s+first\s+\d+\s+rows\s+only)\s*$/i
 
 export function stripOrderBy(sql) {
   return sql

@@ -30,7 +30,7 @@ export default function ImportCsvModal({ connId, dbType, database, initialTable,
       setTableColumns([])
       return
     }
-    api.columns(connId, database, schema, table).then((cols) => setTableColumns(cols || []))
+    api.freshColumns(connId, database, schema, table).then((cols) => setTableColumns(cols || []))
   }, [connId, database, schema, table])
 
   useEffect(() => {

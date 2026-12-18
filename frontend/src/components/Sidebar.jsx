@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   FiChevronRight,
   FiChevronDown,
@@ -18,7 +18,7 @@ import {
   FiCircle,
 } from 'react-icons/fi'
 import { RiDatabase2Line, RiArchiveDrawerLine, RiTableView } from 'react-icons/ri'
-import { api, normalizeType, TYPE_COLOR, KV_ENGINES, STANDALONE } from '../api'
+import { api, preloadTree, normalizeType, TYPE_COLOR, KV_ENGINES, STANDALONE } from '../api'
 import { useTranslation } from '../i18n'
 import ConnectionModal from './ConnectionModal'
 import ContextMenu from './ContextMenu'
@@ -46,6 +46,7 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
   const [editingConn, setEditingConn] = useState(null)
 
   // Tree state for the single currently-expanded connection.
+  const treeVersion = useRef(0)
   const [connId, setConnId] = useState(null) // core.Manager connection id
   const [dbType, setDbType] = useState(null) // normalized type of the open connection
   const [databases, setDatabases] = useState([])
@@ -94,7 +95,15 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
     loadConnections()
   }, [])
 
+  useEffect(() => {
+    if (!connId || !databases.length || KV_ENGINES.has(dbType)) return
+    return preloadTree(connId, dbType, databases)
+  }, [connId, dbType, databases])
+
   const resetTree = () => {
+    treeVersion.current++
+    setLoadingKey(null)
+    setConnectingId(null)
     setConnId(null)
     setDbType(null)
     setDatabases([])
@@ -110,17 +119,19 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
   // database) for an already-established connection — shared by both the
   // fresh-connect and reuse-existing-connection paths below.
   const loadTree = async (id, nt, conn) => {
+    const version = treeVersion.current
     api
       .capabilities(id)
-      .then(setCapabilities)
-      .catch(() => setCapabilities(null))
+      .then((caps) => version === treeVersion.current && setCapabilities(caps))
+      .catch(() => {})
     // Key-value engines (Redis) have no database→schema→table tree — the
     // main-area KeyBrowser handles its own database/key listing instead.
     if (!KV_ENGINES.has(nt)) {
       const dbs = await api.databases(id)
+      if (version !== treeVersion.current) return
       setDatabases(dbs || [])
       if ((dbs || []).length === 1) {
-        await expandDb(id, nt, dbs[0])
+        expandDb(id, nt, dbs[0])
       }
     }
     onWorkspaceOpen({ connId: id, dbType: nt, label: conn.name })
@@ -137,30 +148,26 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
     setActiveId(conn.id)
     resetTree()
 
+    const version = treeVersion.current
     const existing = connectedConns[conn.id]
-    if (existing) {
-      // Already connected from a previous expand — reuse it instead of
-      // dialing a new backend connection.
-      setConnId(existing.connId)
-      setDbType(existing.dbType)
-      await loadTree(existing.connId, existing.dbType, conn)
-      return
-    }
-
     setConnectingId(conn.id)
     try {
-      const { connId: id } = await api.openConnection(conn.id)
-      const nt = normalizeType(conn.dbType)
-      setConnectedConns((m) => ({ ...m, [conn.id]: { connId: id, dbType: nt } }))
+      const { connId: id } = existing || await api.openConnection(conn.id)
+      const nt = existing?.dbType || normalizeType(conn.dbType)
+      if (!existing) {
+        setConnectedConns((m) => ({ ...m, [conn.id]: { connId: id, dbType: nt } }))
+        onConnectionOpened?.({ connId: id, dbType: nt, label: conn.name })
+      }
+      if (version !== treeVersion.current) return
       setConnId(id)
       setDbType(nt)
-      onConnectionOpened?.({ connId: id, dbType: nt, label: conn.name })
       await loadTree(id, nt, conn)
     } catch (e) {
+      if (version !== treeVersion.current) return
       setConnectError(t('sidebar.connectError', { name: conn.name, message: String(e.message || e) }))
       setActiveId(null)
     } finally {
-      setConnectingId(null)
+      if (version === treeVersion.current) setConnectingId(null)
     }
   }
 
@@ -183,24 +190,30 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
   }
 
   const expandDb = async (id, type, db) => {
+    const version = treeVersion.current
     setExpandedDb(db)
     if (id !== connId || !schemasByDb[db]) {
       setLoadingKey(db)
       try {
-        const schemas = (await api.schemas(id, db)) || []
-        setSchemasByDb((s) => ({ ...s, [db]: schemas }))
+        const schemas = (await api.treeSchemas(id, db, type)) || []
+        if (version !== treeVersion.current) return
         if (!SCHEMA_ENGINES.has(type)) {
           const schema = schemas[0] || ''
-          const tables = (await api.tables(id, db, schema)) || []
+          const tables = (await api.treeTables(id, db, schema)) || []
+          if (version !== treeVersion.current) return
           setTablesByKey((t) => ({ ...t, [`${db}|${schema}`]: tables }))
         }
+        setSchemasByDb((s) => ({ ...s, [db]: schemas }))
+      } catch (e) {
+        if (version === treeVersion.current) setConnectError(String(e.message || e))
       } finally {
-        setLoadingKey(null)
+        if (version === treeVersion.current) setLoadingKey((current) => current === db ? null : current)
       }
     }
   }
 
   const toggleSchema = async (db, schema) => {
+    const version = treeVersion.current
     const key = `${db}|${schema}`
     if (expandedSchema === key) {
       setExpandedSchema(null)
@@ -210,10 +223,13 @@ export default function Sidebar({ onWorkspaceOpen, onTableSelect, onTableOpen, o
     if (!tablesByKey[key]) {
       setLoadingKey(key)
       try {
-        const tables = (await api.tables(connId, db, schema)) || []
+        const tables = (await api.treeTables(connId, db, schema)) || []
+        if (version !== treeVersion.current) return
         setTablesByKey((t) => ({ ...t, [key]: tables }))
+      } catch (e) {
+        if (version === treeVersion.current) setConnectError(String(e.message || e))
       } finally {
-        setLoadingKey(null)
+        if (version === treeVersion.current) setLoadingKey((current) => current === key ? null : current)
       }
     }
   }

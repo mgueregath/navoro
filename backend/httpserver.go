@@ -180,6 +180,15 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 		}
 		jsonOK(w, dbs)
 	})
+	mux.HandleFunc("/db-api/postgres-catalog", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		catalog, err := a.manager.PostgresCatalog(r.Context(), q.Get("connId"), q.Get("db"))
+		if err != nil {
+			jsonErr(w, err, 500)
+			return
+		}
+		jsonOK(w, catalog)
+	})
 	mux.HandleFunc("/db-api/schemas", func(w http.ResponseWriter, r *http.Request) {
 		schemas, err := a.DbListSchemas(r.URL.Query().Get("connId"), r.URL.Query().Get("db"))
 		if err != nil {
@@ -230,7 +239,7 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 			jsonErr(w, err, 400)
 			return
 		}
-		result, _ := a.DbQuery(req.ConnID, req.DB, req.SQL)
+		result, _ := a.manager.QueryContext(r.Context(), req.ConnID, req.DB, req.SQL)
 		jsonOK(w, result)
 	})
 
@@ -474,7 +483,7 @@ func (a *App) buildMux() (*http.ServeMux, error) {
 			jsonErr(w, err, 400)
 			return
 		}
-		result, err := a.DbExplain(req.ConnID, req.DB, req.Query, req.Analyze)
+		result, err := a.manager.ExplainContext(r.Context(), req.ConnID, req.DB, req.Query, req.Analyze)
 		if err != nil {
 			jsonErr(w, err, 400)
 			return

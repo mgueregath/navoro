@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
 import { sql } from '@codemirror/lang-sql'
 import { keymap } from '@codemirror/view'
@@ -13,6 +13,9 @@ import { useTranslation } from '../i18n'
 // separate language modes.
 export default function QueryEditor({ value, onChange, onRun, running, schema }) {
   const { t } = useTranslation()
+  // Keep the shortcut bound to the current SQL and execution state.
+  const runRef = useRef(onRun)
+  runRef.current = onRun
   const extensions = useMemo(
     () => [
       sql({ schema: schema || {}, upperCaseKeywords: true }),
@@ -21,7 +24,7 @@ export default function QueryEditor({ value, onChange, onRun, running, schema })
           {
             key: 'Mod-Enter',
             run: () => {
-              onRun()
+              runRef.current()
               return true
             },
           },

@@ -71,7 +71,7 @@ export default function StructureSyncModal({ connId, dbType, database, onClose }
       let out = `-- sync de estructura: ${database} (origen) -> ${targetDb} (destino)\n\n`
 
       for (const t of onlyInSource) {
-        const cols = await api.columns(connId, database, '', t).catch(() => [])
+        const cols = await api.freshColumns(connId, database, '', t).catch(() => [])
         out += `-- Tabla faltante en destino: ${t}\n`
         out += `CREATE TABLE IF NOT EXISTS ${qualifiedTable(targetDbType, '', t)} (\n`
         out += cols.map((c) => `  ${quoteIdent(targetDbType, c.name)} ${c.dataType}${c.key === 'PK' ? ' PRIMARY KEY' : ''}`).join(',\n') + '\n'
@@ -80,8 +80,8 @@ export default function StructureSyncModal({ connId, dbType, database, onClose }
 
       for (const t of common) {
         const [srcCols, tgtCols] = await Promise.all([
-          api.columns(connId, database, '', t).catch(() => []),
-          api.columns(targetConnId, targetDb, '', t).catch(() => []),
+          api.freshColumns(connId, database, '', t).catch(() => []),
+          api.freshColumns(targetConnId, targetDb, '', t).catch(() => []),
         ])
         const tgtNames = new Set(tgtCols.map((c) => c.name))
         const missing = srcCols.filter((c) => !tgtNames.has(c.name))
